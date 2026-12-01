@@ -1,12 +1,19 @@
 import { Router, type Request, type Response } from 'express';
 import { categoryService } from '../services/category.service.js';
-import { authenticate, requireRole, getAuthenticatedUser } from '../middleware/auth.middleware.js';
+import { authenticate, getAuthenticatedUser } from '../middleware/auth.middleware.js';
+import { requirePermission, requireRoleOrPermission } from '../middleware/permission.middleware.js';
 import { ROLES } from '../constants/roles.js';
 import { sendRouteError } from '../middleware/routeError.js';
 
 const categoryRouter = Router();
 
-const adminOnly = [authenticate, requireRole(ROLES.ADMIN)];
+const canReadCategories = [
+  authenticate,
+  requireRoleOrPermission([ROLES.ADMIN], ['inventory:read', 'inventory:create', 'inventory:update', 'inventory:delete']),
+];
+const canCreateCategory = [authenticate, requirePermission('inventory:create')];
+const canUpdateCategory = [authenticate, requirePermission('inventory:update')];
+const canDeleteCategory = [authenticate, requirePermission('inventory:delete')];
 
 const badRequest = (res: Response, message: string): void => {
   res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message } });
@@ -17,7 +24,7 @@ const normalizeIsActive = (isActive?: string | boolean): 'true' | 'false' | unde
   return typeof isActive === 'boolean' ? (isActive ? 'true' : 'false') : String(isActive).toLowerCase() === 'true' ? 'true' : 'false';
 };
 
-categoryRouter.get('/', adminOnly, async (req: Request, res: Response) => {
+categoryRouter.get('/', canReadCategories, async (req: Request, res: Response) => {
   try {
 const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize) || 20));
     const page = Math.max(1, Number(req.query.page) || 1);
@@ -32,7 +39,7 @@ const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize) || 20));
   }
 });
 
-categoryRouter.post('/', adminOnly, async (req: Request, res: Response) => {
+categoryRouter.post('/', canCreateCategory, async (req: Request, res: Response) => {
   try {
     const { name, description } = req.body as { name: string; description?: string };
     const actor = getAuthenticatedUser(req);
@@ -45,7 +52,7 @@ categoryRouter.post('/', adminOnly, async (req: Request, res: Response) => {
   }
 });
 
-categoryRouter.get('/:id', adminOnly, async (req: Request, res: Response) => {
+categoryRouter.get('/:id', canReadCategories, async (req: Request, res: Response) => {
   try {
     const id = String(req.params.id ?? '').trim();
     const result = await categoryService.getById(id);
@@ -55,7 +62,7 @@ categoryRouter.get('/:id', adminOnly, async (req: Request, res: Response) => {
   }
 });
 
-categoryRouter.patch('/:id', adminOnly, async (req: Request, res: Response) => {
+categoryRouter.patch('/:id', canUpdateCategory, async (req: Request, res: Response) => {
   try {
     const id = String(req.params.id ?? '').trim();
     const { name, description, isActive } = req.body as { name?: string; description?: string; isActive?: string | boolean };
@@ -68,7 +75,7 @@ categoryRouter.patch('/:id', adminOnly, async (req: Request, res: Response) => {
   }
 });
 
-categoryRouter.delete('/:id', adminOnly, async (req: Request, res: Response) => {
+categoryRouter.delete('/:id', canDeleteCategory, async (req: Request, res: Response) => {
   try {
     const id = String(req.params.id ?? '').trim();
     const actor = getAuthenticatedUser(req);

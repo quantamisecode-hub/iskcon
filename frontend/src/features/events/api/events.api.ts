@@ -11,6 +11,7 @@ import {
   eventDishMaterialsPath,
   eventDishPath,
   eventDishesPath,
+  eventIssueMaterialsPath,
   eventMaterialSummaryPath,
   eventPath,
   eventStatusPath,
@@ -181,6 +182,17 @@ export async function deleteEvent(id: string): Promise<void> {
  */
 export async function cancelEvent(id: string, reason: string): Promise<EventDetail> {
   const response = await apiClient.post<ApiSuccess<EventDetail>>(eventCancelPath(id), { reason });
+  return response.data.data;
+}
+
+/** POST /api/v1/events/:id/issue-materials — ADMIN directly issues inventory for an event. */
+export async function issueEventMaterials(
+  id: string,
+  payload: { items: Array<{ foodItemId: string; quantity: number }>; notes?: string | null },
+): Promise<{ issued: Array<{ foodItemId: string; quantity: number; totalCost: number | null }>; summary: EventMaterialSummary }> {
+  const response = await apiClient.post<
+    ApiSuccess<{ issued: Array<{ foodItemId: string; quantity: number; totalCost: number | null }>; summary: EventMaterialSummary }>
+  >(eventIssueMaterialsPath(id), payload);
   return response.data.data;
 }
 

@@ -19,13 +19,17 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { TrashIcon } from '../components/ui/icons';
 import { FieldLabel } from '../components/ui/FieldLabel';
 import { UserPermissionsModal } from '../features/users/components/UserPermissionsModal';
-import { PERMISSION_MODULES, DEFAULT_ROLE_PERMISSIONS } from '../constants/permissions';
+import { RoleBadge } from '../features/users/components/RoleBadge';
+import { PERMISSION_MODULES, DEFAULT_ROLE_PERMISSIONS, hasFrontendPermission } from '../constants/permissions';
 
 
 const PAGE_SIZE = 15;
 
 export function UsersPage() {
   const { user: currentUser } = useAuth();
+  const canCreateUser = hasFrontendPermission(currentUser, 'users:create');
+  const canUpdateUser = hasFrontendPermission(currentUser, 'users:update');
+  const canDeleteUser = hasFrontendPermission(currentUser, 'users:delete');
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<'' | 'ADMIN' | 'EXECUTOR' | 'EVENT_CREATOR'>('');
   const [statusFilter, setStatusFilter] = useState<'' | 'true' | 'false'>('');
@@ -108,7 +112,9 @@ export function UsersPage() {
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-ink">Users</h1>
           <p className="mt-1 text-sm text-secondary">Manage Admins and Executors, assignments and access.</p>
         </div>
-        <button type="button" onClick={() => setShowCreate(true)} className="rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground shadow-lift transition hover:bg-primary-dark">+ Create User</button>
+        {canCreateUser && (
+          <button type="button" onClick={() => setShowCreate(true)} className="rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground shadow-lift transition hover:bg-primary-dark">+ Create User</button>
+        )}
       </div>
 
       {notice && <div role="status" className="rounded-xl border border-[#1e7a3c]/25 bg-[#e9f7ee] px-4 py-3 text-sm font-medium text-[#145c2c]">{notice}</div>}
@@ -138,27 +144,31 @@ export function UsersPage() {
         </div>
       ) : (
         <>
-          <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
-            <table className="w-full text-sm">
+          {/* Desktop / Tablet horizontal-safe table */}
+          <div className="hidden overflow-x-auto rounded-2xl border border-border bg-card shadow-sm md:block">
+            <table className="w-full min-w-[920px] text-sm">
               <thead>
                 <tr className="border-b border-border bg-background text-left text-[10px] font-bold uppercase tracking-[0.18em] text-secondary">
                   <th className="px-4 py-3">Name</th>
                   <th className="px-4 py-3">Email</th>
-                  <th className="px-4 py-3">Role</th>
+                  <th className="whitespace-nowrap px-4 py-3">Role</th>
                   <th className="px-4 py-3">Assignment</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">Actions</th>
+                  <th className="whitespace-nowrap px-4 py-3">Status</th>
+                  <th className="whitespace-nowrap px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {users.map((user) => {
                   const assignment = assignmentByExecutor.get(user.id);
+                  const canManageTarget = currentUser?.role === 'ADMIN' || user.role !== 'ADMIN';
                   return (
                     <tr key={user.id} className="border-b border-border/60 transition last:border-0 hover:bg-background/60">
-                      <td className="px-4 py-3 font-semibold text-ink"><Link to={`/users/${user.id}`} className="underline-offset-2 hover:text-primary hover:underline">{user.firstName} {user.lastName}</Link></td>
-                      <td className="px-4 py-3 text-secondary">{user.email}</td>
-                      <td className="px-4 py-3"><span className="rounded-full bg-primary-soft/50 px-2.5 py-1 text-[10px] font-bold tracking-wider text-primary-deep">{displayRole(user.role)}</span></td>
-                      <td className="px-4 py-3 text-xs text-secondary">
+                      <td className="whitespace-nowrap px-4 py-3 font-semibold text-ink">
+                        <Link to={`/users/${user.id}`} className="underline-offset-2 hover:text-primary hover:underline">{user.firstName} {user.lastName}</Link>
+                      </td>
+                      <td className="max-w-[240px] truncate px-4 py-3 text-secondary" title={user.email}>{user.email}</td>
+                      <td className="whitespace-nowrap px-4 py-3"><RoleBadge role={user.role} /></td>
+                      <td className="whitespace-nowrap px-4 py-3 text-xs text-secondary">
                         {user.role === 'EXECUTOR' || user.role === 'EVENT_CREATOR' ? (
                           assignment ? (
                             <span className="font-medium text-ink">→ {assignment.admin.firstName} {assignment.admin.lastName}</span>
@@ -167,21 +177,27 @@ export function UsersPage() {
                           )
                         ) : '—'}
                       </td>
-                      <td className="px-4 py-3"><span className={`inline-flex rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${user.isActive ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-100 text-slate-600'}`}>{user.isActive ? 'Active' : 'Inactive'}</span></td>
-                      <td className="px-4 py-3 text-right">
-                        <div className="flex flex-wrap justify-end gap-2">
-                          <button type="button" onClick={() => setManagingPermissions(user)} className="rounded-lg border border-primary/40 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary-soft">Permissions</button>
-                          <button type="button" onClick={() => setEditing(user)} className="rounded-lg border border-border-strong/60 px-3 py-1.5 text-xs font-semibold text-ink hover:border-primary hover:text-primary">Edit</button>
-                          {(user.role === 'EXECUTOR' || user.role === 'EVENT_CREATOR') && (
-                            assignment ? (
-                              <button type="button" onClick={() => void handleQuickUnassign(assignment.id, user)} className="rounded-lg border border-amber-500/40 px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-50">Unassign</button>
-                            ) : (
-                              <button type="button" onClick={() => setAssigning(user)} className="rounded-lg border border-border-strong/60 px-3 py-1.5 text-xs font-semibold text-ink hover:border-primary hover:text-primary">Assign</button>
-                            )
+                      <td className="whitespace-nowrap px-4 py-3">
+                        <span className={`inline-flex shrink-0 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${user.isActive ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-100 text-slate-600'}`}>{user.isActive ? 'Active' : 'Inactive'}</span>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right">
+                        <div className="flex items-center justify-end gap-2">
+                          {canUpdateUser && canManageTarget && (
+                            <>
+                              <button type="button" onClick={() => setManagingPermissions(user)} className="inline-flex shrink-0 whitespace-nowrap rounded-lg border border-primary/40 px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary-soft">Permissions</button>
+                              <button type="button" onClick={() => setEditing(user)} className="inline-flex shrink-0 whitespace-nowrap rounded-lg border border-border-strong/60 px-3 py-1.5 text-xs font-semibold text-ink hover:border-primary hover:text-primary">Edit</button>
+                              {(user.role === 'EXECUTOR' || user.role === 'EVENT_CREATOR') && (
+                                assignment ? (
+                                  <button type="button" onClick={() => void handleQuickUnassign(assignment.id, user)} className="inline-flex shrink-0 whitespace-nowrap rounded-lg border border-amber-500/40 px-3 py-1.5 text-xs font-semibold text-amber-700 hover:bg-amber-50">Unassign</button>
+                                ) : (
+                                  <button type="button" onClick={() => setAssigning(user)} className="inline-flex shrink-0 whitespace-nowrap rounded-lg border border-border-strong/60 px-3 py-1.5 text-xs font-semibold text-ink hover:border-primary hover:text-primary">Assign</button>
+                                )
+                              )}
+                              <button type="button" onClick={() => void toggleStatus(user)} className={`inline-flex shrink-0 whitespace-nowrap rounded-lg border px-3 py-1.5 text-xs font-semibold ${user.isActive ? 'border-danger/40 text-danger hover:bg-danger-soft' : 'border-emerald-300 text-emerald-800 hover:bg-emerald-50'}`}>{user.isActive ? 'Deactivate' : 'Reactivate'}</button>
+                            </>
                           )}
-                          <button type="button" onClick={() => void toggleStatus(user)} className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${user.isActive ? 'border-danger/40 text-danger hover:bg-danger-soft' : 'border-emerald-300 text-emerald-800 hover:bg-emerald-50'}`}>{user.isActive ? 'Deactivate' : 'Reactivate'}</button>
-                          {currentUser?.id !== user.id && (
-                            <button type="button" onClick={() => setDeleting(user)} aria-label={`Delete ${user.firstName} ${user.lastName}`} title="Delete user" className="rounded-lg border border-danger/40 p-1.5 text-danger transition hover:bg-danger-soft">
+                          {canDeleteUser && canManageTarget && currentUser?.id !== user.id && (
+                            <button type="button" onClick={() => setDeleting(user)} aria-label={`Delete ${user.firstName} ${user.lastName}`} title="Delete user" className="inline-flex shrink-0 items-center justify-center rounded-lg border border-danger/40 p-1.5 text-danger transition hover:bg-danger-soft">
                               <TrashIcon className="h-4 w-4" />
                             </button>
                           )}
@@ -192,6 +208,56 @@ export function UsersPage() {
                 })}
               </tbody>
             </table>
+          </div>
+
+          {/* Mobile cards */}
+          <div className="space-y-3 md:hidden">
+            {users.map((user) => {
+              const assignment = assignmentByExecutor.get(user.id);
+              const canManageTarget = currentUser?.role === 'ADMIN' || user.role !== 'ADMIN';
+              return (
+                <div key={user.id} className="rounded-2xl border border-border bg-card p-4 shadow-sm">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <Link to={`/users/${user.id}`} className="block truncate text-sm font-bold text-ink hover:text-primary hover:underline">
+                        {user.firstName} {user.lastName}
+                      </Link>
+                      <p className="truncate text-xs text-secondary">{user.email}</p>
+                    </div>
+                    <RoleBadge role={user.role} />
+                  </div>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-secondary">
+                    <span className={`inline-flex shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${user.isActive ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-100 text-slate-600'}`}>{user.isActive ? 'Active' : 'Inactive'}</span>
+                    {(user.role === 'EXECUTOR' || user.role === 'EVENT_CREATOR') && (
+                      <span>{assignment ? `Assigned to ${assignment.admin.firstName} ${assignment.admin.lastName}` : 'Unassigned'}</span>
+                    )}
+                  </div>
+                  {canManageTarget && (canUpdateUser || canDeleteUser) && (
+                    <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border/60 pt-3">
+                      {canUpdateUser && (
+                        <>
+                          <button type="button" onClick={() => setManagingPermissions(user)} className="rounded-lg border border-primary/40 px-2.5 py-1 text-xs font-semibold text-primary hover:bg-primary-soft">Permissions</button>
+                          <button type="button" onClick={() => setEditing(user)} className="rounded-lg border border-border-strong/60 px-2.5 py-1 text-xs font-semibold text-ink hover:border-primary hover:text-primary">Edit</button>
+                          {(user.role === 'EXECUTOR' || user.role === 'EVENT_CREATOR') && (
+                            assignment ? (
+                              <button type="button" onClick={() => void handleQuickUnassign(assignment.id, user)} className="rounded-lg border border-amber-500/40 px-2.5 py-1 text-xs font-semibold text-amber-700 hover:bg-amber-50">Unassign</button>
+                            ) : (
+                              <button type="button" onClick={() => setAssigning(user)} className="rounded-lg border border-border-strong/60 px-2.5 py-1 text-xs font-semibold text-ink hover:border-primary hover:text-primary">Assign</button>
+                            )
+                          )}
+                          <button type="button" onClick={() => void toggleStatus(user)} className={`rounded-lg border px-2.5 py-1 text-xs font-semibold ${user.isActive ? 'border-danger/40 text-danger hover:bg-danger-soft' : 'border-emerald-300 text-emerald-800 hover:bg-emerald-50'}`}>{user.isActive ? 'Deactivate' : 'Reactivate'}</button>
+                        </>
+                      )}
+                      {canDeleteUser && currentUser?.id !== user.id && (
+                        <button type="button" onClick={() => setDeleting(user)} aria-label={`Delete ${user.firstName} ${user.lastName}`} className="ml-auto rounded-lg border border-danger/40 p-1.5 text-danger hover:bg-danger-soft">
+                          <TrashIcon className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
           <div className="flex items-center justify-between gap-4">
             <p className="text-xs text-secondary">{(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, total)} of {total} users</p>

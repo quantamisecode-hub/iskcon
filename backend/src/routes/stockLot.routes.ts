@@ -1,21 +1,28 @@
 import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { stockLotService } from '../services/stockLot.service.js';
-import { authenticate, requireRole } from '../middleware/auth.middleware.js';
+import { authenticate } from '../middleware/auth.middleware.js';
+import { requirePermission, requireRoleOrPermission } from '../middleware/permission.middleware.js';
 import { validateBody, validateParams, validateQuery } from '../middleware/validation.middleware.js';
 import { ROLES } from '../constants/roles.js';
 import { sendRouteError } from '../middleware/routeError.js';
 import { sendSuccess } from '../utils/apiResponse.js';
 
 /**
- * ADMIN-only FIFO lot read APIs.
- *  - /api/v1/stock-lots          (list + detail)
+ * Permission-gated FIFO lot read & update APIs.
+ *  - /api/v1/stock-lots          (list + detail + edit)
  *  - /api/v1/fifo/preview        (non-mutating allocation preview)
  *  - /api/v1/inventory/valuation (current stock value from active lots)
- *
- * All three routers are registered in routes/index.ts.
  */
-const adminOnly = [authenticate, requireRole(ROLES.ADMIN)];
+const canReadInventory = [
+  authenticate,
+  requireRoleOrPermission([ROLES.ADMIN], ['inventory:read', 'inventory:create', 'inventory:update', 'inventory:delete']),
+];
+const canUpdateLots = [authenticate, requirePermission('inventory:update')];
+const canPreviewFifo = [
+  authenticate,
+  requireRoleOrPermission([ROLES.ADMIN], ['inventory:read', 'inventory:delete', 'requests:update']),
+];
 
 const listQuerySchema = z
   .object({
@@ -56,7 +63,7 @@ export const stockLotRouter = Router();
 
 stockLotRouter.get(
   '/',
-  adminOnly,
+  canReadInventory,
   validateQuery(listQuerySchema),
   async (_req: Request, res: Response) => {
     try {
@@ -71,7 +78,7 @@ stockLotRouter.get(
 
 stockLotRouter.get(
   '/:id',
-  adminOnly,
+  canReadInventory,
   validateParams(idParamsSchema),
   async (_req: Request, res: Response) => {
     try {
@@ -86,7 +93,7 @@ stockLotRouter.get(
 
 stockLotRouter.patch(
   '/:id',
-  adminOnly,
+  canUpdateLots,
   validateParams(idParamsSchema),
   validateBody(updateStockLotSchema),
   async (req: Request, res: Response) => {
@@ -105,7 +112,7 @@ export const fifoRouter = Router();
 
 fifoRouter.get(
   '/preview',
-  adminOnly,
+  canPreviewFifo,
   validateQuery(previewQuerySchema),
   async (_req: Request, res: Response) => {
     try {
@@ -122,7 +129,7 @@ export const inventoryRouter = Router();
 
 inventoryRouter.get(
   '/valuation',
-  adminOnly,
+  canReadInventory,
   async (_req: Request, res: Response) => {
     try {
       const result = await stockLotService.valuation();

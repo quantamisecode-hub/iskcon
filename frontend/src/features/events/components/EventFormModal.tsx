@@ -20,7 +20,7 @@ export function EventFormModal({
   onSaved: (event: EventDetail) => void;
 }) {
   return (
-    <Modal title={mode === 'create' ? 'Create Event' : 'Edit Event'} onClose={onClose} maxWidthClass="max-w-xl">
+    <Modal title={mode === 'create' ? 'Create Event' : 'Edit Event'} onClose={onClose} maxWidthClass="max-w-2xl">
       <EventForm mode={mode} event={event} initialDate={initialDate} onSaved={onSaved} onCancel={onClose} />
     </Modal>
   );

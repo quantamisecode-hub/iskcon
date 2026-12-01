@@ -9,13 +9,16 @@ import { ERROR_CODES } from '../constants/errorCodes.js';
  * access or manipulate it. The strict `role === ROLES.ADMIN` comparison means
  * any unknown/future role is denied by default (fail closed).
  */
-export type VendorActor = { id: string; role: string };
+export type VendorActor = { id: string; role: string; permissions?: string[] };
 
-export function canManageVendors(actor: VendorActor | null | undefined): boolean {
-  return !!actor && actor.role === ROLES.ADMIN;
+export function canManageVendors(actor: VendorActor | null | undefined, permission = 'vendors:read'): boolean {
+  if (!actor) return false;
+  if (actor.role === ROLES.ADMIN) return true;
+  const perms = actor.permissions ?? [];
+  return perms.includes('*') || perms.includes(permission);
 }
 
-export function requireVendorAdmin(actor: VendorActor | null | undefined): void {
+export function requireVendorAdmin(actor: VendorActor | null | undefined, permission = 'vendors:read'): void {
   if (!actor) {
     throw new ApiError({
       statusCode: 401,
@@ -23,7 +26,7 @@ export function requireVendorAdmin(actor: VendorActor | null | undefined): void 
       message: 'Authentication required.',
     });
   }
-  if (actor.role !== ROLES.ADMIN) {
+  if (!canManageVendors(actor, permission)) {
     throw new ApiError({
       statusCode: 403,
       code: ERROR_CODES.FORBIDDEN,

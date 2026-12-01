@@ -17,7 +17,12 @@ export const materialReturnController = {
       const query = res.locals['validatedQuery'] as {
         status?: string;
         completed?: 'true' | 'false';
+        mine?: 'true' | 'false';
         eventId?: string;
+        requesterId?: string;
+        foodItemId?: string;
+        dateFrom?: string;
+        dateTo?: string;
         search?: string;
         page: number;
         pageSize: number;
@@ -68,6 +73,7 @@ export const materialReturnController = {
       const { id } = res.locals['validatedParams'] as { id: string };
       const body = (req.body ?? {}) as {
         items?: Array<{ itemId: string; acceptedQuantity: number }>;
+        adminRemarks?: string | null;
       };
       const materialReturn = await materialReturnService.accept(actor, id, body, {
         ipAddress: req.ip,
@@ -83,11 +89,17 @@ export const materialReturnController = {
     try {
       const actor = getAuthenticatedUser(req);
       const { id } = res.locals['validatedParams'] as { id: string };
-      const { reason } = req.body as { reason: string };
-      const materialReturn = await materialReturnService.reject(actor, id, reason, {
-        ipAddress: req.ip,
-        userAgent: req.headers['user-agent'],
-      });
+      const { reason, adminRemarks } = req.body as { reason: string; adminRemarks?: string | null };
+      const materialReturn = await materialReturnService.reject(
+        actor,
+        id,
+        reason,
+        {
+          ipAddress: req.ip,
+          userAgent: req.headers['user-agent'],
+        },
+        adminRemarks,
+      );
       sendSuccess(res, { return: materialReturn }, 'Material return rejected');
     } catch (error) {
       next(error);
@@ -101,6 +113,25 @@ export const materialReturnController = {
       const { eventId } = res.locals['validatedParams'] as { eventId: string };
       const result = await materialReturnService.returnableLines(actor, eventId);
       sendSuccess(res, result, 'Returnable materials retrieved');
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  /** Return summary and breakdown report for admins (GET /returns/reports). */
+  async report(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const actor = getAuthenticatedUser(req);
+      const filters = res.locals['validatedQuery'] as {
+        dateFrom?: string;
+        dateTo?: string;
+        eventId?: string;
+        requesterId?: string;
+        foodItemId?: string;
+        status?: string;
+      };
+      const report = await materialReturnService.report(actor, filters);
+      sendSuccess(res, report, 'Material return report generated');
     } catch (error) {
       next(error);
     }

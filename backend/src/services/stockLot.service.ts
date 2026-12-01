@@ -30,6 +30,14 @@ export interface StockLotRow {
   vendorName: string | null;
   stockType: 'CHARITY' | 'EXPENSE' | null;
   donorName: string | null;
+  consumptionPriority: number;
+  isReturnedStock: boolean;
+  originalLotId: string | null;
+  originalIssueTransactionId: string | null;
+  returnTransactionId: string | null;
+  materialReturnId: string | null;
+  approvedById: string | null;
+  approvedAt: string | null;
   purchaseDate: string | null;
   receivedDate: string;
   quantityReceived: number;
@@ -85,6 +93,14 @@ export function serializeStockLot(lot: StockLotWithRelations): StockLotRow {
     vendorName: lot.vendor?.name ?? null,
     stockType: lot.stockType ?? null,
     donorName: lot.donorName ?? null,
+    consumptionPriority: lot.consumptionPriority,
+    isReturnedStock: lot.isReturnedStock,
+    originalLotId: lot.originalLotId ?? null,
+    originalIssueTransactionId: lot.originalIssueTransactionId ?? null,
+    returnTransactionId: lot.returnTransactionId ?? null,
+    materialReturnId: lot.materialReturnId ?? null,
+    approvedById: lot.approvedById ?? null,
+    approvedAt: lot.approvedAt ? lot.approvedAt.toISOString() : null,
     purchaseDate: lot.purchaseDate ? dateString(lot.purchaseDate) : null,
     receivedDate: dateString(lot.receivedDate),
     quantityReceived: Number(lot.quantityReceived),

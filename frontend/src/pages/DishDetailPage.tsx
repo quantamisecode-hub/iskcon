@@ -10,12 +10,19 @@ import {
   setDishStatus,
   type FoodItemDropdownItem,
 } from '../features/events/api/events.api';
+import { useAuth } from '../hooks/useAuth';
 import { Skeleton } from '../components/ui/Skeleton';
 import type { DishItem, DishMaterialLine } from '../features/events/types';
 import { MultiAddPanel, type MultiAddEntry } from '../features/events/components/MultiAddPanel';
 
 export function DishDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'ADMIN';
+  const perms = user?.permissions ?? [];
+  const canEditMaterials = isAdmin || perms.includes('dishes:create') || perms.includes('dishes:update');
+  const canRemoveMaterials = canEditMaterials || perms.includes('dishes:delete');
+  const canToggleStatus = isAdmin || perms.includes('dishes:update') || perms.includes('dishes:delete');
   const [dish, setDish] = useState<DishItem | null>(null);
   const [materials, setMaterials] = useState<DishMaterialLine[]>([]);
   const [foodItems, setFoodItems] = useState<FoodItemDropdownItem[]>([]);
@@ -165,9 +172,11 @@ export function DishDetailPage() {
             <h1 className="text-2xl font-bold tracking-tight text-ink sm:text-3xl">{dish.name}</h1>
             <p className="mt-1 text-sm text-secondary">Recipe template — quantities are hints for event planning, never auto-calculated.</p>
           </div>
-          <button type="button" onClick={() => void toggleStatus()} className={`rounded-xl border px-4 py-2.5 text-xs font-bold uppercase tracking-wider transition ${dish.isActive ? 'border-danger/40 text-danger hover:bg-danger-soft' : 'border-emerald-300 text-emerald-800 hover:bg-emerald-50'}`}>
-            {dish.isActive ? 'Deactivate' : 'Activate'}
-          </button>
+          {canToggleStatus && (
+            <button type="button" onClick={() => void toggleStatus()} className={`rounded-xl border px-4 py-2.5 text-xs font-bold uppercase tracking-wider transition ${dish.isActive ? 'border-danger/40 text-danger hover:bg-danger-soft' : 'border-emerald-300 text-emerald-800 hover:bg-emerald-50'}`}>
+              {dish.isActive ? 'Deactivate' : 'Activate'}
+            </button>
+          )}
         </div>
       </div>
 
@@ -202,36 +211,40 @@ export function DishDetailPage() {
                   </div>
                   <label className="flex flex-none items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted">
                     Per person
-                    <input type="number" min={0.001} step="any" defaultValue={material.quantityPerPerson ?? ''} placeholder="—" onBlur={(e) => void updateQty(material, e.target.value)} aria-label={`Quantity per person for ${material.foodItem.name}`} className="w-20 rounded-lg border border-border-strong/70 bg-white px-2 py-1.5 text-right text-xs tabular-nums outline-none focus:border-primary" />
+                    <input type="number" min={0.001} step="any" disabled={!canEditMaterials} defaultValue={material.quantityPerPerson ?? ''} placeholder="—" onBlur={(e) => void updateQty(material, e.target.value)} aria-label={`Quantity per person for ${material.foodItem.name}`} className="w-20 rounded-lg border border-border-strong/70 bg-white px-2 py-1.5 text-right text-xs tabular-nums outline-none focus:border-primary disabled:bg-background disabled:text-muted" />
                     <span className="text-xs text-secondary">{material.unit.symbol}</span>
                   </label>
-                  <button type="button" onClick={() => void removeMaterial(material)} aria-label={`Remove ${material.foodItem.name}`} className="flex-none rounded-lg p-1.5 text-muted transition hover:bg-red-50 hover:text-danger">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="h-4 w-4" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
-                  </button>
+                  {canRemoveMaterials && (
+                    <button type="button" onClick={() => void removeMaterial(material)} aria-label={`Remove ${material.foodItem.name}`} className="flex-none rounded-lg p-1.5 text-muted transition hover:bg-red-50 hover:text-danger">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="h-4 w-4" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+                    </button>
+                  )}
                 </li>
               ))}
             </ul>
           )}
 
           {/* Add materials */}
-          <div className="border-t border-border p-5">
-            {showAddMaterials ? (
-              <MultiAddPanel
-                items={availableItems}
-                quantityRequired={false}
-                isSubmitting={isAdding}
-                onSubmit={async (entries) => {
-                  await handleAddMaterials(entries);
-                  setShowAddMaterials(false);
-                }}
-                onCancel={() => setShowAddMaterials(false)}
-              />
-            ) : (
-              <button type="button" onClick={() => setShowAddMaterials(true)} className="text-xs font-bold text-primary underline-offset-2 hover:underline">
-                + Add Materials
-              </button>
-            )}
-          </div>
+          {canEditMaterials && (
+            <div className="border-t border-border p-5">
+              {showAddMaterials ? (
+                <MultiAddPanel
+                  items={availableItems}
+                  quantityRequired={false}
+                  isSubmitting={isAdding}
+                  onSubmit={async (entries) => {
+                    await handleAddMaterials(entries);
+                    setShowAddMaterials(false);
+                  }}
+                  onCancel={() => setShowAddMaterials(false)}
+                />
+              ) : (
+                <button type="button" onClick={() => setShowAddMaterials(true)} className="text-xs font-bold text-primary underline-offset-2 hover:underline">
+                  + Add Materials
+                </button>
+              )}
+            </div>
+          )}
         </section>
       </div>
     </div>

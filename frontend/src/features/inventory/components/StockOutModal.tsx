@@ -40,7 +40,7 @@ export function StockOutModal({
   onSuccess,
 }: StockOutModalProps) {
   const { user } = useAuth();
-  const isAdmin = user?.role === 'ADMIN';
+  const canPreviewFifo = user?.role === 'ADMIN' || (user?.permissions ?? []).includes('inventory:read');
 
   const [allItems, setAllItems] = useState<FoodItemRow[]>([]);
   const [recentEvents, setRecentEvents] = useState<EventListItem[]>([]);
@@ -115,7 +115,7 @@ export function StockOutModal({
 
   // FIFO live preview calculation
   useEffect(() => {
-    if (!isAdmin || !activeItem) {
+    if (!canPreviewFifo || !activeItem) {
       setFifoPreview(null);
       setFifoError(null);
       return;
@@ -141,7 +141,7 @@ export function StockOutModal({
         .finally(() => setFifoLoading(false));
     }, FIFO_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [isAdmin, activeItem, qty]);
+  }, [canPreviewFifo, activeItem, qty]);
 
   if (!isOpen) return null;
 
@@ -318,7 +318,7 @@ export function StockOutModal({
         </div>
 
         {/* FIFO Allocation Breakdown (Admin only) */}
-        {isAdmin && (
+        {canPreviewFifo && (
           <section className="rounded-xl border border-border bg-background/60 p-3.5">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-[10px] font-bold uppercase tracking-[0.2em] text-secondary">FIFO Allocation Preview</h3>

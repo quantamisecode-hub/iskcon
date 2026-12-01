@@ -129,7 +129,6 @@ describe('EVENT_CREATOR — denied mutations and other modules', () => {
       ['post', `/events/${ownedEventId}/dispatch`, { destinationAddress: 'x', verifiedById: randomUUID() }],
       ['get', `/events/${ownedEventId}/dispatch/verifiers`, undefined],
       ['get', `/events/${ownedEventId}/material-summary`, undefined],
-      ['get', `/events/${ownedEventId}/returns/returnable`, undefined],
       ['get', `/events/${ownedEventId}/dishes`, undefined],
       ['post', `/events/${ownedEventId}/dishes`, { dishId: randomUUID() }],
     ];
@@ -139,13 +138,22 @@ describe('EVENT_CREATOR — denied mutations and other modules', () => {
       const res = await req;
       expect(res.status, `${method.toUpperCase()} ${path}`).toBe(403);
     }
+
+    // EVENT_CREATOR has returns:view_materials & returns:view_own, notifications, and dedicated Event Creator dashboard
+    const dashRes = await request(app).get('/api/v1/dashboard/summary').set('Cookie', creatorCookie);
+    expect(dashRes.status).toBe(200);
+    expect(dashRes.body.data.role).toBe('EVENT_CREATOR');
+    expect((await request(app).get(`/api/v1/events/${ownedEventId}/returns/returnable`).set('Cookie', creatorCookie)).status).toBe(200);
+    expect((await request(app).get('/api/v1/returns').set('Cookie', creatorCookie)).status).toBe(200);
+    expect((await request(app).get('/api/v1/notifications').set('Cookie', creatorCookie)).status).toBe(200);
+    expect((await request(app).get('/api/v1/returns/reports').set('Cookie', creatorCookie)).status).toBe(403);
   });
 
   it('cannot access any other business module', async () => {
     const paths = [
-      '/dashboard/summary', '/users', '/assignments', '/categories', '/units', '/vendors',
+      '/users', '/assignments', '/categories', '/units', '/vendors',
       '/food-items', `/food-items/${randomUUID()}`, '/dishes', '/ledger',
-      '/material-requests', '/returns', '/notifications', '/stock-lots',
+      '/material-requests', '/returns/reports', '/stock-lots',
       '/fifo/preview?foodItemId=' + randomUUID() + '&quantity=1', '/inventory/valuation',
       '/event-expenses?eventId=' + ownedEventId, '/financial/summary',
     ];

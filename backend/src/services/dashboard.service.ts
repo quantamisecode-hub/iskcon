@@ -51,17 +51,19 @@ async function resolveEventScope(user: Actor): Promise<Prisma.EventWhereInput> {
     };
   }
   if (user.role === 'EVENT_CREATOR') {
-    const assignment = await assignmentRepository.findActiveByExecutor(user.id);
-    if (assignment) {
-      return { OR: [{ adminId: assignment.adminId }, { createdBy: user.id }] };
-    }
-    return { OR: [{ createdBy: user.id }] };
+    return { createdBy: user.id };
   }
   const assignment = await assignmentRepository.findActiveByExecutor(user.id);
   if (!assignment) {
-    return { adminId: '__unassigned__' };
+    return { OR: [{ createdBy: user.id }, { executions: { some: { assigneeId: user.id } } }] };
   }
-  return { OR: [{ adminId: assignment.adminId }, { createdBy: user.id }] };
+  return {
+    OR: [
+      { adminId: assignment.adminId },
+      { createdBy: user.id },
+      { executions: { some: { assigneeId: user.id } } },
+    ],
+  };
 }
 
 function serializeEvent(event: {
@@ -131,13 +133,53 @@ export const dashboardService = {
     const todaysEvents = scopedToday.map(serializeEvent);
     const upcomingEvents = scopedUpcoming.map(serializeEvent);
 
-    if (user.role !== 'ADMIN') {
-      // Executor gets an events-focused summary plus request counts so the Request UI can render counts.
-      const requestWhere: Prisma.MaterialRequestWhereInput = { requestedById: user.id };
-      const [pendingCount, pRequests] = await Promise.all([
-        prisma.materialRequest.count({ where: { ...requestWhere, status: 'PENDING_APPROVAL' } }),
+    if (user.role === 'EVENT_CREATOR') {
+      const in7Days = addDays(today, 7);
+      const sevenDayCutoff = new Date(Date.UTC(in7Days.year, in7Days.month - 1, in7Days.day + 1));
+
+      const [
+        totalCreated,
+        upcomingCount,
+        completedCount,
+        draftCount,
+        planningCount,
+        readyCount,
+        cancelledCount,
+        recentCreatedRaw,
+        attentionCandidates,
+        pendingReqCount,
+        recentReqs,
+        recentReturnsRaw,
+      ] = await Promise.all([
+        prisma.event.count({ where: scope }),
+        prisma.event.count({
+          where: {
+            AND: [
+              scope,
+              { eventDate: { gte: todayStart }, status: { notIn: ['COMPLETED', 'CANCELLED'] } },
+            ],
+          },
+        }),
+        prisma.event.count({ where: { AND: [scope, { status: 'COMPLETED' }] } }),
+        prisma.event.count({ where: { AND: [scope, { status: 'DRAFT' }] } }),
+        prisma.event.count({ where: { AND: [scope, { status: 'PLANNING' }] } }),
+        prisma.event.count({ where: { AND: [scope, { status: 'READY' }] } }),
+        prisma.event.count({ where: { AND: [scope, { status: 'CANCELLED' }] } }),
+        prisma.event.findMany({
+          where: scope,
+          orderBy: [{ createdAt: 'desc' }],
+          take: 5,
+          include: { _count: { select: { dishes: true } } },
+        }),
+        prisma.event.findMany({
+          where: { AND: [scope, { status: { in: ['DRAFT', 'PLANNING', 'READY'] } }] },
+          orderBy: [{ eventDate: 'asc' }, { startTime: 'asc' }],
+          take: 25,
+          include: { _count: { select: { dishes: true, materialRequests: true } } },
+        }),
+        prisma.materialRequest.count({ where: { requestedById: user.id, status: 'PENDING_APPROVAL' } }),
         prisma.materialRequest.findMany({
-          where: { ...requestWhere, status: 'PENDING_APPROVAL' },
+          where: { requestedById: user.id },
           orderBy: { createdAt: 'desc' },
           take: 5,
           include: {
@@ -145,17 +187,89 @@ export const dashboardService = {
             _count: { select: { items: true } },
           },
         }),
+        prisma.materialReturn.findMany({
+          where: { event: { createdBy: user.id } },
+          orderBy: { createdAt: 'desc' },
+          take: 5,
+          select: {
+            id: true,
+            returnCode: true,
+            eventId: true,
+            status: true,
+            requestedAt: true,
+            event: { select: { name: true, eventCode: true } },
+            _count: { select: { items: true } },
+          },
+        }),
       ]);
+
+      const attentionEvents = attentionCandidates
+        .map((ev) => {
+          const reasons: string[] = [];
+          if (ev.eventDate < todayStart) {
+            reasons.push('Event date has passed — update or mark completed');
+          }
+          if (ev.status === 'DRAFT') {
+            reasons.push('Still in Draft');
+          }
+          if ((ev._count?.dishes ?? 0) === 0) {
+            reasons.push('No dishes added yet');
+          }
+          if (
+            ev.eventDate >= todayStart &&
+            ev.eventDate < sevenDayCutoff &&
+            ev.status !== 'READY'
+          ) {
+            reasons.push('Scheduled within 7 days — not Ready yet');
+          }
+          if (
+            ev.status === 'READY' &&
+            (ev._count?.materialRequests ?? 0) === 0 &&
+            (ev._count?.dishes ?? 0) > 0
+          ) {
+            reasons.push('Ready event has no material request yet');
+          }
+          return { event: ev, reasons };
+        })
+        .filter((entry) => entry.reasons.length > 0)
+        .slice(0, 6)
+        .map(({ event, reasons }) => ({
+          ...serializeEvent(event),
+          reasons,
+        }));
+
       return {
-        role: 'EXECUTOR' as const,
+        role: 'EVENT_CREATOR' as const,
         generatedAt: new Date().toISOString(),
         timezone: env.NODE_ENV === 'test' ? 'UTC' : APP_CONSTANTS.timeZone,
         today: todayStr,
+        stats: {
+          totalCreated,
+          upcomingCount,
+          completedCount,
+          pendingCount: draftCount + planningCount,
+          readyCount,
+          cancelledCount,
+          attentionCount: attentionEvents.length,
+          pendingRequestCount: pendingReqCount,
+        },
+        statusBreakdown: {
+          DRAFT: draftCount,
+          PLANNING: planningCount,
+          READY: readyCount,
+          COMPLETED: completedCount,
+          CANCELLED: cancelledCount,
+        },
         todaysEvents,
         upcomingEvents,
+        attentionEvents,
+        recentEvents: recentCreatedRaw.map((ev) => ({
+          ...serializeEvent(ev),
+          createdAt: ev.createdAt.toISOString(),
+        })),
         pendingRequests: {
-          pendingCount,
-          items: pRequests.map((r) => ({
+          pendingCount: pendingReqCount,
+          items: recentReqs.map((r) => ({
             id: r.id,
             requestCode: r.requestCode,
             eventId: r.eventId,
@@ -165,6 +279,227 @@ export const dashboardService = {
             status: r.status,
             createdAt: r.createdAt.toISOString(),
           })),
+        },
+        // Never expose material prices/values to EVENT_CREATOR.
+        recentReturns: recentReturnsRaw.map((ret) => ({
+          id: ret.id,
+          returnCode: ret.returnCode,
+          eventId: ret.eventId,
+          eventName: ret.event.name,
+          eventCode: ret.event.eventCode,
+          status: ret.status,
+          requestedAt: ret.requestedAt.toISOString(),
+          itemCount: ret._count.items,
+        })),
+      };
+    }
+
+    if (user.role !== 'ADMIN') {
+      const requestWhere: Prisma.MaterialRequestWhereInput = { requestedById: user.id };
+      const scopedEventsList = await prisma.event.findMany({
+        where: scope,
+        select: { id: true, name: true, eventCode: true },
+        take: 250,
+      });
+      const scopedEventIds = scopedEventsList.map((e) => e.id);
+      const scopedEventMap = new Map(scopedEventsList.map((e) => [e.id, e]));
+
+      const [
+        assignedEventsCount,
+        upcomingCount,
+        inProgressCount,
+        pendingExecutionCount,
+        completedCount,
+        assignedEventsRaw,
+        executionTasksRaw,
+        pendingCount,
+        recentRequests,
+        issuedMaterialsCount,
+        recentIssuedRaw,
+        pendingReturnsCount,
+        recentReturnsRaw,
+      ] = await Promise.all([
+        prisma.event.count({ where: scope }),
+        prisma.event.count({
+          where: {
+            AND: [
+              scope,
+              { eventDate: { gte: todayStart }, status: { notIn: ['COMPLETED', 'CANCELLED'] } },
+            ],
+          },
+        }),
+        prisma.executionTask.count({
+          where: {
+            assigneeId: user.id,
+            status: { in: ['IN_PROGRESS', 'PREPARATION_COMPLETED', 'DISTRIBUTION_COMPLETED'] },
+          },
+        }),
+        prisma.executionTask.count({
+          where: { assigneeId: user.id, status: 'ASSIGNED' },
+        }),
+        prisma.event.count({ where: { AND: [scope, { status: 'COMPLETED' }] } }),
+        prisma.event.findMany({
+          where: { AND: [scope, { status: { in: ['DRAFT', 'PLANNING', 'READY'] } }] },
+          orderBy: [{ eventDate: 'asc' }, { startTime: 'asc' }],
+          take: 8,
+          include: {
+            _count: { select: { dishes: true } },
+            executions: {
+              where: { assigneeId: user.id },
+              select: { id: true, status: true },
+              take: 1,
+            },
+          },
+        }),
+        prisma.executionTask.findMany({
+          where: { assigneeId: user.id, status: { not: 'CANCELLED' } },
+          orderBy: [{ updatedAt: 'desc' }],
+          take: 6,
+          include: {
+            event: {
+              select: {
+                id: true,
+                eventCode: true,
+                name: true,
+                eventDate: true,
+                startTime: true,
+                location: true,
+                status: true,
+              },
+            },
+          },
+        }),
+        prisma.materialRequest.count({ where: { ...requestWhere, status: 'PENDING_APPROVAL' } }),
+        prisma.materialRequest.findMany({
+          where: requestWhere,
+          orderBy: { createdAt: 'desc' },
+          take: 5,
+          include: {
+            event: { select: { id: true, name: true, eventDate: true } },
+            _count: { select: { items: true } },
+          },
+        }),
+        scopedEventIds.length > 0
+          ? prisma.inventoryTransaction.count({
+              where: { transactionType: 'STOCK_OUT', eventId: { in: scopedEventIds } },
+            })
+          : Promise.resolve(0),
+        scopedEventIds.length > 0
+          ? prisma.inventoryTransaction.findMany({
+              where: { transactionType: 'STOCK_OUT', eventId: { in: scopedEventIds } },
+              orderBy: { createdAt: 'desc' },
+              take: 8,
+              select: {
+                id: true,
+                eventId: true,
+                quantity: true,
+                createdAt: true,
+                remarks: true,
+                foodItem: {
+                  select: {
+                    name: true,
+                    unit: { select: { symbol: true } },
+                  },
+                },
+              },
+            })
+          : Promise.resolve([]),
+        prisma.materialReturn.count({
+          where: {
+            OR: [{ requesterId: user.id }, ...(scopedEventIds.length > 0 ? [{ eventId: { in: scopedEventIds } }] : [])],
+            status: 'PENDING_ADMIN_REVIEW',
+          },
+        }),
+        prisma.materialReturn.findMany({
+          where: {
+            OR: [{ requesterId: user.id }, ...(scopedEventIds.length > 0 ? [{ eventId: { in: scopedEventIds } }] : [])],
+          },
+          orderBy: { requestedAt: 'desc' },
+          take: 5,
+          select: {
+            id: true,
+            returnCode: true,
+            eventId: true,
+            status: true,
+            requestedAt: true,
+            event: { select: { name: true, eventCode: true } },
+            _count: { select: { items: true } },
+          },
+        }),
+      ]);
+
+      return {
+        role: 'EXECUTOR' as const,
+        generatedAt: new Date().toISOString(),
+        timezone: env.NODE_ENV === 'test' ? 'UTC' : APP_CONSTANTS.timeZone,
+        today: todayStr,
+        todaysEvents,
+        upcomingEvents,
+        assignedEvents: assignedEventsRaw.map((ev) => ({
+          ...serializeEvent(ev),
+          executionStatus: ev.executions[0]?.status ?? null,
+        })),
+        executionTasks: executionTasksRaw.map((t) => ({
+          id: t.id,
+          eventId: t.eventId,
+          eventCode: t.event.eventCode,
+          eventName: t.event.name,
+          eventDate: t.event.eventDate.toISOString().slice(0, 10),
+          startTime: t.event.startTime,
+          location: t.event.location,
+          eventStatus: t.event.status,
+          status: t.status,
+          updatedAt: t.updatedAt.toISOString(),
+        })),
+        issuedMaterials: recentIssuedRaw.map((tx) => {
+          const ev = tx.eventId ? scopedEventMap.get(tx.eventId) : undefined;
+          return {
+            id: tx.id,
+            eventId: tx.eventId,
+            eventName: ev?.name ?? 'Event Issue',
+            eventCode: ev?.eventCode ?? null,
+            itemName: tx.foodItem.name,
+            unit: tx.foodItem.unit.symbol,
+            quantity: Number(tx.quantity),
+            createdAt: tx.createdAt.toISOString(),
+            remarks: tx.remarks,
+          };
+        }),
+        materialReturns: {
+          pendingCount: pendingReturnsCount,
+          items: recentReturnsRaw.map((ret) => ({
+            id: ret.id,
+            returnCode: ret.returnCode,
+            eventId: ret.eventId,
+            eventName: ret.event.name,
+            eventCode: ret.event.eventCode,
+            status: ret.status,
+            requestedAt: ret.requestedAt.toISOString(),
+            itemCount: ret._count.items,
+          })),
+        },
+        pendingRequests: {
+          pendingCount,
+          items: recentRequests.map((r) => ({
+            id: r.id,
+            requestCode: r.requestCode,
+            eventId: r.eventId,
+            eventName: r.event.name,
+            eventDate: r.event.eventDate.toISOString().slice(0, 10),
+            itemCount: r._count.items,
+            status: r.status,
+            createdAt: r.createdAt.toISOString(),
+          })),
+        },
+        stats: {
+          assignedEventsCount,
+          upcomingCount,
+          inProgressCount,
+          pendingExecutionCount,
+          completedCount,
+          pendingRequestsCount: pendingCount,
+          issuedMaterialsCount,
+          pendingReturnsCount,
         },
         kpis: {
           pendingRequestCount: pendingCount,
@@ -185,6 +520,33 @@ export const dashboardService = {
     });
     const pendingApprovalCount = await prisma.materialRequest.count({ where: { adminId: user.id, status: 'PENDING_APPROVAL' } });
     const draftCount = await prisma.materialRequest.count({ where: { adminId: user.id, status: 'DRAFT' } });
+
+    const [pendingReturnsCount, materialReturnsRaw] = await Promise.all([
+      prisma.materialReturn.count({ where: { status: 'PENDING_ADMIN_REVIEW' } }),
+      prisma.materialReturn.findMany({
+        where: { status: { not: 'DRAFT' } },
+        orderBy: [{ requestedAt: 'desc' }],
+        take: 15,
+        include: {
+          event: { select: { id: true, name: true, eventCode: true } },
+          requester: { select: { id: true, firstName: true, lastName: true } },
+          items: {
+            select: {
+              requestedReturnQuantity: true,
+              foodItem: { select: { name: true } },
+              unit: { select: { symbol: true } },
+            },
+          },
+        },
+      }),
+    ]);
+    // Keep PENDING_ADMIN_REVIEW entries at the top for immediate admin action.
+    materialReturnsRaw.sort((a, b) => {
+      const aPending = a.status === 'PENDING_ADMIN_REVIEW' ? 0 : 1;
+      const bPending = b.status === 'PENDING_ADMIN_REVIEW' ? 0 : 1;
+      if (aPending !== bPending) return aPending - bPending;
+      return b.requestedAt.getTime() - a.requestedAt.getTime();
+    });
     // Recent trend for top items: STOCK_OUT count last 7 days vs previous 7 days (deterministic)
     const last7 = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
     const last14 = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
@@ -431,6 +793,25 @@ export const dashboardService = {
           status: r.status,
           requestedBy: `${r.requestedBy.firstName} ${r.requestedBy.lastName}`.trim(),
           createdAt: r.createdAt.toISOString(),
+        })),
+      },
+      materialReturns: {
+        pendingCount: pendingReturnsCount,
+        items: materialReturnsRaw.map((mr) => ({
+          id: mr.id,
+          returnCode: mr.returnCode,
+          eventId: mr.eventId,
+          eventName: mr.event.name,
+          eventCode: mr.event.eventCode,
+          requesterId: mr.requesterId,
+          requesterName: `${mr.requester.firstName} ${mr.requester.lastName}`.trim(),
+          requestedAt: mr.requestedAt.toISOString(),
+          itemCount: mr.items.length,
+          quantitySummary: mr.items
+            .map((i) => `${Number(i.requestedReturnQuantity)} ${i.unit.symbol} ${i.foodItem.name}`)
+            .join(', '),
+          totalEstimatedValue: mr.totalEstimatedValue === null ? null : Number(mr.totalEstimatedValue),
+          status: mr.status,
         })),
       },
     };

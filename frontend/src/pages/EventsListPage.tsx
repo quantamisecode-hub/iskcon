@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { fetchEvents, type EventFilters } from '../features/events/api/events.api';
 import { EventStatusBadge } from '../features/events/components/EventStatusBadge';
 import { EventCardSkeleton } from '../components/ui/Skeleton';
+import { hasFrontendPermission } from '../constants/permissions';
 import type { EventListItem, EventStatus } from '../features/events/types';
 
 const STATUS_OPTIONS: (EventStatus | '')[] = ['', 'DRAFT', 'PLANNING', 'READY', 'COMPLETED', 'CANCELLED'];
@@ -18,7 +19,7 @@ function formatDate(isoDate: string): string {
 export function EventsListPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const canCreate = user?.role === 'ADMIN' || (user?.permissions ?? []).includes('events:create');
+  const canCreate = hasFrontendPermission(user, 'events:create');
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<EventStatus | ''>('');
   const [dateFrom, setDateFrom] = useState('');

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
+import { useAuth } from '../hooks/useAuth';
+import { hasFrontendPermission } from '../constants/permissions';
 import {
   createVendor,
   deleteVendor,
@@ -95,6 +97,10 @@ const extractMessage = (err: unknown) =>
   (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message;
 
 export function VendorsPage() {
+  const { user } = useAuth();
+  const canCreate = hasFrontendPermission(user, 'vendors:create');
+  const canUpdate = hasFrontendPermission(user, 'vendors:update');
+  const canDelete = hasFrontendPermission(user, 'vendors:delete');
   const location = useLocation();
   const { id } = useParams<{ id: string }>();
   const [search, setSearch] = useState('');
@@ -224,7 +230,9 @@ export function VendorsPage() {
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-ink">Vendors</h1>
           <p className="mt-1 text-sm text-secondary">Suppliers credited on stock-in. Deactivate to hide temporarily, or delete permanently.</p>
         </div>
-        <button type="button" onClick={() => setShowCreate(true)} className="flex items-center gap-2 rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground shadow-lift transition hover:bg-primary-dark"><PlusIcon className="h-4 w-4" />New Vendor</button>
+        {canCreate && (
+          <button type="button" onClick={() => setShowCreate(true)} className="flex items-center gap-2 rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground shadow-lift transition hover:bg-primary-dark"><PlusIcon className="h-4 w-4" />New Vendor</button>
+        )}
       </div>
 
       {notice && <div role="status" className="rounded-xl border border-[#1e7a3c]/25 bg-[#e9f7ee] px-4 py-3 text-sm font-medium text-[#145c2c]">{notice}</div>}
@@ -274,11 +282,17 @@ export function VendorsPage() {
                     <td className="px-4 py-3 text-right">
                       <div className="flex justify-end gap-2">
                         <button type="button" onClick={() => openAudit(vendor)} title="View vendor history" className="inline-flex items-center gap-1.5 rounded-lg border border-border-strong/60 px-3 py-1.5 text-xs font-semibold text-ink hover:border-primary hover:text-primary"><ClockIcon className="h-3.5 w-3.5" />History</button>
-                        <button type="button" onClick={() => setEditing(vendor)} className="inline-flex items-center gap-1.5 rounded-lg border border-border-strong/60 px-3 py-1.5 text-xs font-semibold text-ink hover:border-primary hover:text-primary"><PencilIcon className="h-3.5 w-3.5" />Edit</button>
-                        <button type="button" onClick={() => void toggle(vendor)} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${vendor.isActive ? 'text-danger hover:bg-danger-soft' : 'text-emerald-800 hover:bg-emerald-50'} border ${vendor.isActive ? 'border-danger/40' : 'border-emerald-300'}`}>{vendor.isActive ? 'Deactivate' : 'Activate'}</button>
-                        <button type="button" onClick={() => { setDeleteError(null); setDeleting(vendor); }} aria-label={`Delete ${vendor.name}`} title="Delete vendor permanently" className="rounded-lg border border-danger/40 p-1.5 text-danger transition hover:bg-danger-soft">
-                          <TrashIcon className="h-4 w-4" />
-                        </button>
+                        {canUpdate && (
+                          <>
+                            <button type="button" onClick={() => setEditing(vendor)} className="inline-flex items-center gap-1.5 rounded-lg border border-border-strong/60 px-3 py-1.5 text-xs font-semibold text-ink hover:border-primary hover:text-primary"><PencilIcon className="h-3.5 w-3.5" />Edit</button>
+                            <button type="button" onClick={() => void toggle(vendor)} className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${vendor.isActive ? 'text-danger hover:bg-danger-soft' : 'text-emerald-800 hover:bg-emerald-50'} border ${vendor.isActive ? 'border-danger/40' : 'border-emerald-300'}`}>{vendor.isActive ? 'Deactivate' : 'Activate'}</button>
+                          </>
+                        )}
+                        {canDelete && (
+                          <button type="button" onClick={() => { setDeleteError(null); setDeleting(vendor); }} aria-label={`Delete ${vendor.name}`} title="Delete vendor permanently" className="rounded-lg border border-danger/40 p-1.5 text-danger transition hover:bg-danger-soft">
+                            <TrashIcon className="h-4 w-4" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

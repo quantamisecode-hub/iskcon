@@ -1,24 +1,24 @@
 import { Router } from 'express';
 import { ledgerService } from '../services/ledger.service.js';
-import { authenticate, requireRole } from '../middleware/auth.middleware.js';
+import { authenticate } from '../middleware/auth.middleware.js';
+import { requirePermission } from '../middleware/permission.middleware.js';
 import { validateParams, validateQuery } from '../middleware/validation.middleware.js';
 import { sendSuccess } from '../utils/apiResponse.js';
-import { ROLES } from '../constants/roles.js';
 import { listLedgerQuerySchema } from '../validators/ledger.validator.js';
 import type { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 
 /**
- * INVENTORY LEDGER ROUTES (/api/v1/ledger). ADMIN only, read-only.
+ * INVENTORY LEDGER ROUTES (/api/v1/ledger). Read-only, guarded by `inventory:read`.
  * The ledger is written exclusively by stock operations — never by hand.
  */
 export const ledgerRouter = Router();
 
-const adminOnly = [authenticate, requireRole(ROLES.ADMIN)];
+const canReadLedger = [authenticate, requirePermission('inventory:read')];
 
 ledgerRouter.get(
   '/',
-  adminOnly,
+  canReadLedger,
   validateQuery(listLedgerQuerySchema),
   async (_req: Request, res: Response, next: NextFunction) => {
     try {
@@ -44,7 +44,7 @@ const transactionIdParamsSchema = z.object({ id: z.string().uuid() }).strict();
 
 ledgerRouter.get(
   '/:id',
-  adminOnly,
+  canReadLedger,
   validateParams(transactionIdParamsSchema),
   async (_req: Request, res: Response, next: NextFunction) => {
     try {

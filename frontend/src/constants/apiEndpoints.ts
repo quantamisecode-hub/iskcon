@@ -61,6 +61,10 @@ export function returnActionPath(id: string, action: 'accept' | 'reject'): strin
   return `${API_ENDPOINTS.materialReturns}/${id}/${action}`;
 }
 
+export function returnsReportPath(): string {
+  return `${API_ENDPOINTS.materialReturns}/reports`;
+}
+
 /** Executor creates a return for an event: POST /events/:eventId/returns */
 export function eventReturnsPath(eventId: string): string {
   return `${API_ENDPOINTS.events}/${eventId}/returns`;
@@ -79,6 +83,11 @@ export function eventMaterialRequestsPath(eventId: string): string {
 /** Computed §39/§40 material summary (never stored). */
 export function eventMaterialSummaryPath(eventId: string): string {
   return `${API_ENDPOINTS.events}/${eventId}/material-summary`;
+}
+
+/** Admin direct material issue: POST /events/:eventId/issue-materials */
+export function eventIssueMaterialsPath(eventId: string): string {
+  return `${API_ENDPOINTS.events}/${eventId}/issue-materials`;
 }
 
 /** Cancellation with a mandatory reason: POST /events/:id/cancel */

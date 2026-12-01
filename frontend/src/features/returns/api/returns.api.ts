@@ -4,6 +4,7 @@ import {
   eventReturnsPath,
   returnActionPath,
   returnsPath,
+  returnsReportPath,
 } from '../../../constants/apiEndpoints';
 import { apiClient } from '../../../services/api/apiClient';
 import type { ApiSuccess } from '../../../types/api';
@@ -39,12 +40,18 @@ export interface MaterialReturnItem {
   unitSymbol: string;
   unitName: string;
   issuedQuantity: number;
+  consumedQuantity: number;
   previouslyReturnedQuantity: number;
   requestedReturnQuantity: number;
   acceptedReturnQuantity: number;
   rejectedReturnQuantity: number;
   /** Snapshot at submit: issued − acceptedReturned back then. */
   returnableAtSubmit: number;
+  originalUnitCost: number | null;
+  estimatedReturnValue: number | null;
+  approvedReturnValue: number | null;
+  originalLotId: string | null;
+  originalIssueTransactionId: string | null;
   reason?: string | null;
 }
 
@@ -77,10 +84,16 @@ export interface MaterialReturn {
   requester: { id: string; firstName: string; lastName: string; email?: string };
   adminId: string;
   admin: { id: string; firstName: string; lastName: string; email?: string };
+  reviewedById?: string | null;
+  reviewer?: { id: string; firstName: string; lastName: string; email?: string } | null;
   status: MaterialReturnStatus;
   reason?: string | null;
   reasonNote?: string | null;
   notes?: string | null;
+  rejectionReason?: string | null;
+  adminRemarks?: string | null;
+  totalEstimatedValue?: number | null;
+  totalApprovedValue?: number | null;
   requestedAt: string;
   reviewedAt?: string | null;
   completedAt?: string | null;
@@ -102,7 +115,13 @@ export interface ReturnsFilters {
   status?: string;
   /** true → only completed (completedAt set) returns. */
   completed?: boolean;
+  /** true → only returns submitted by the logged-in user. */
+  mine?: boolean;
   eventId?: string;
+  requesterId?: string;
+  foodItemId?: string;
+  dateFrom?: string;
+  dateTo?: string;
   search?: string;
   page?: number;
   pageSize?: number;
@@ -113,18 +132,41 @@ export interface ReturnsFilters {
 export interface ReturnableLine {
   foodItemId: string;
   foodItemName: string;
+  unitId?: string;
   unitSymbol: string;
   unitName: string;
   availableStock: number;
-  /** issued − acceptedReturned > 0 (§5/§41 eligibility). */
+  allocatedQuantity: number;
+  totalIssuedQuantity: number;
+  consumedQuantity: number;
+  previouslyReturnedQuantity: number;
+  pendingReturnQuantity: number;
+  /** issued − acceptedReturned − pendingReturned > 0 eligibility. */
   returnableQuantity: number;
+  originalUnitCost: number | null;
+  sourceLotId?: string | null;
+  sourceLotNumber?: string | null;
+}
+
+export interface ReturnableLinesResponse {
+  eventId: string;
+  eventStatus: string;
+  eligible: boolean;
+  hasAllocatedMaterials?: boolean;
+  hasAnyIssuedMaterials?: boolean;
+  lines: ReturnableLine[];
 }
 
 function params(filters: ReturnsFilters): Record<string, string | number | boolean> {
   const p: Record<string, string | number | boolean> = {};
   if (filters.status) p['status'] = filters.status;
   if (filters.completed !== undefined) p['completed'] = String(filters.completed);
+  if (filters.mine !== undefined) p['mine'] = String(filters.mine);
   if (filters.eventId) p['eventId'] = filters.eventId;
+  if (filters.requesterId) p['requesterId'] = filters.requesterId;
+  if (filters.foodItemId) p['foodItemId'] = filters.foodItemId;
+  if (filters.dateFrom) p['dateFrom'] = filters.dateFrom;
+  if (filters.dateTo) p['dateTo'] = filters.dateTo;
   if (filters.search) p['search'] = filters.search;
   if (filters.page) p['page'] = filters.page;
   if (filters.pageSize) p['pageSize'] = filters.pageSize;
@@ -163,22 +205,91 @@ export async function createMaterialReturn(
 export async function acceptMaterialReturn(
   id: string,
   items?: Array<{ itemId: string; acceptedQuantity: number }>,
+  adminRemarks?: string | null,
 ): Promise<MaterialReturn> {
+  const payload: { items?: Array<{ itemId: string; acceptedQuantity: number }>; adminRemarks?: string | null } = {};
+  if (items) payload.items = items;
+  if (adminRemarks !== undefined) payload.adminRemarks = adminRemarks;
   const resp = await apiClient.post<ApiSuccess<{ return: MaterialReturn }>>(
     returnActionPath(id, 'accept'),
-    items ? { items } : {},
+    payload,
   );
   return resp.data.data.return;
 }
 
 /** POST /returns/:id/reject — ADMIN only; no stock movement. */
-export async function rejectMaterialReturn(id: string, reason: string): Promise<MaterialReturn> {
-  const resp = await apiClient.post<ApiSuccess<{ return: MaterialReturn }>>(returnActionPath(id, 'reject'), { reason });
+export async function rejectMaterialReturn(
+  id: string,
+  reason: string,
+  adminRemarks?: string | null,
+): Promise<MaterialReturn> {
+  const payload: { reason: string; adminRemarks?: string | null } = { reason };
+  if (adminRemarks !== undefined) payload.adminRemarks = adminRemarks;
+  const resp = await apiClient.post<ApiSuccess<{ return: MaterialReturn }>>(returnActionPath(id, 'reject'), payload);
   return resp.data.data.return;
 }
 
 /** GET /events/:eventId/returns/returnable — live eligible lines for the modal. */
-export async function fetchReturnableLines(eventId: string): Promise<{ eventId: string; lines: ReturnableLine[] }> {
-  const resp = await apiClient.get<ApiSuccess<{ eventId: string; lines: ReturnableLine[] }>>(eventReturnablePath(eventId));
+export async function fetchReturnableLines(eventId: string): Promise<ReturnableLinesResponse> {
+  const resp = await apiClient.get<ApiSuccess<ReturnableLinesResponse>>(eventReturnablePath(eventId));
+  return resp.data.data;
+}
+
+export interface ReturnReportFilters {
+  dateFrom?: string;
+  dateTo?: string;
+  eventId?: string;
+  requesterId?: string;
+  foodItemId?: string;
+  status?: string;
+}
+
+export interface ReturnReportResult {
+  summary: {
+    totalRequests: number;
+    pendingCount: number;
+    approvedCount: number;
+    partiallyApprovedCount: number;
+    rejectedCount: number;
+    totalReturnedQuantity: number;
+    totalEstimatedValue: number;
+    totalApprovedValue: number;
+  };
+  byEvent: Array<{
+    eventId: string;
+    eventCode: string;
+    eventName: string;
+    requestCount: number;
+    returnedQty: number;
+    approvedValue: number;
+  }>;
+  byCreator: Array<{
+    requesterId: string;
+    requesterName: string;
+    requestCount: number;
+    returnedQty: number;
+    approvedValue: number;
+  }>;
+  byMaterial: Array<{
+    foodItemId: string;
+    foodItemName: string;
+    unitSymbol: string;
+    requestedQty: number;
+    approvedQty: number;
+    rejectedQty: number;
+    approvedValue: number;
+  }>;
+}
+
+/** GET /returns/reports — aggregated return summaries and breakdowns. */
+export async function fetchReturnReports(filters: ReturnReportFilters = {}): Promise<ReturnReportResult> {
+  const p: Record<string, string> = {};
+  if (filters.dateFrom) p['dateFrom'] = filters.dateFrom;
+  if (filters.dateTo) p['dateTo'] = filters.dateTo;
+  if (filters.eventId) p['eventId'] = filters.eventId;
+  if (filters.requesterId) p['requesterId'] = filters.requesterId;
+  if (filters.foodItemId) p['foodItemId'] = filters.foodItemId;
+  if (filters.status) p['status'] = filters.status;
+  const resp = await apiClient.get<ApiSuccess<ReturnReportResult>>(returnsReportPath(), { params: p });
   return resp.data.data;
 }

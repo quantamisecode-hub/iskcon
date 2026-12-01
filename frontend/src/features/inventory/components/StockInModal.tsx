@@ -44,7 +44,7 @@ export function StockInModal({
   onSuccess,
 }: StockInModalProps) {
   const { user } = useAuth();
-  const isAdmin = user?.role === 'ADMIN';
+  const canViewCost = user?.role === 'ADMIN' || (user?.permissions ?? []).includes('inventory:create');
 
   const [allItems, setAllItems] = useState<FoodItemRow[]>([]);
   const [vendors, setVendors] = useState<VendorRow[]>([]);
@@ -378,7 +378,7 @@ export function StockInModal({
         </div>
 
         {/* Total Cost Estimate Preview */}
-        {isAdmin && (
+        {canViewCost && (
           <div className="flex items-baseline justify-between gap-3 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3">
             <span className="text-[11px] font-bold uppercase tracking-wider text-secondary">Total Cost (estimated)</span>
             <span className="text-base font-bold tabular-nums text-ink">{formatINR(totalCostEstimate)}</span>

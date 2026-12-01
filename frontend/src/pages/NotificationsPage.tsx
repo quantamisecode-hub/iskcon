@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { fetchNotifications, markAllNotificationsRead, markNotificationRead, sendTestNotification, type NotificationItem } from '../features/notifications/api/notifications.api';
+import { fetchNotifications, markAllNotificationsRead, markNotificationRead, type NotificationItem } from '../features/notifications/api/notifications.api';
 import { notificationActionLabel, notificationTarget } from '../features/notifications/notificationTarget';
 import { Skeleton } from '../components/ui/Skeleton';
 import { BellIcon, CheckIcon, CheckCircleIcon } from '../components/ui/icons';
-import { connectRealtimeSocket, disconnectRealtimeSocket, type NotificationPayload } from '../services/realtime/socketClient';
+import { connectRealtimeSocket, disconnectRealtimeSocket, isSocketConnected, type NotificationPayload } from '../services/realtime/socketClient';
 
 const PAGE_SIZE = 25;
 
@@ -17,9 +17,7 @@ export function NotificationsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [retryTick, setRetryTick] = useState(0);
-  const [realtimeOn, setRealtimeOn] = useState(false);
-  const [testBusy, setTestBusy] = useState(false);
-  const [testNotice, setTestNotice] = useState<string | null>(null);
+  const [realtimeOn, setRealtimeOn] = useState(() => isSocketConnected());
   const pageRef = useRef(page);
   pageRef.current = page;
   const unreadOnlyRef = useRef(unreadOnly);
@@ -28,6 +26,12 @@ export function NotificationsPage() {
   // Real-time: prepend new notifications without a refresh.
   useEffect(() => {
     const listeners = {
+      onConnect() {
+        setRealtimeOn(true);
+      },
+      onDisconnect() {
+        setRealtimeOn(false);
+      },
       onNew(payload: NotificationPayload) {
         const incoming: NotificationItem = {
           id: payload.id,
@@ -118,29 +122,6 @@ export function NotificationsPage() {
             <input type="checkbox" checked={unreadOnly} onChange={(e) => setUnreadOnly(e.target.checked)} className="h-4 w-4 accent-[#b84234]" />
             Unread only
           </label>
-          <button
-            type="button"
-            disabled={testBusy}
-            onClick={() => {
-              setTestBusy(true);
-              setTestNotice(null);
-              void (async () => {
-                try {
-                  const n = await sendTestNotification();
-                  setTestNotice(`Sent “${n.title}” — it should appear live in the list and the bell badge within 1 second.`);
-                } catch (err) {
-                  const msg = (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message;
-                  setTestNotice(msg ?? 'Could not send test notification.');
-                } finally {
-                  setTestBusy(false);
-                }
-              })();
-            }}
-            className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-xs font-semibold text-primary-foreground shadow-sm transition hover:bg-primary-dark disabled:opacity-60"
-          >
-            <BellIcon className="h-4 w-4" />
-            {testBusy ? 'Sending…' : 'Send test notification'}
-          </button>
           {unreadCount > 0 && (
             <button
               type="button"
@@ -153,8 +134,6 @@ export function NotificationsPage() {
           )}
         </div>
       </div>
-
-      {testNotice && <div role="status" className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">{testNotice}</div>}
 
       {error && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/25 bg-danger-soft px-4 py-3 text-sm text-danger">

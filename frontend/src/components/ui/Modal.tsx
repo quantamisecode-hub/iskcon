@@ -57,7 +57,7 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="modal-title"
-        className={`animate-modal-in relative w-full ${maxWidthClass} max-h-[90vh] overflow-y-auto rounded-2xl border border-border bg-card p-6 shadow-card`}
+        className={`animate-modal-in relative w-full ${maxWidthClass} max-h-[90vh] max-h-[90dvh] overflow-y-auto overflow-x-hidden rounded-2xl border border-border bg-card p-4 shadow-card sm:p-6`}
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4">

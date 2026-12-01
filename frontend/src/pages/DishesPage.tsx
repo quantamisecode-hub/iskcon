@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { createDish, fetchDishes, setDishStatus, updateDish } from '../features/events/api/events.api';
+import { useAuth } from '../hooks/useAuth';
 import { Modal } from '../components/ui/Modal';
 import { Skeleton } from '../components/ui/Skeleton';
 import type { DishItem } from '../features/events/types';
@@ -11,6 +12,12 @@ import { FieldLabel } from '../components/ui/FieldLabel';
 const PAGE_SIZE = 12;
 
 export function DishesPage() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'ADMIN';
+  const perms = user?.permissions ?? [];
+  const canCreate = isAdmin || perms.includes('dishes:create');
+  const canUpdate = isAdmin || perms.includes('dishes:update');
+  const canToggleStatus = isAdmin || perms.includes('dishes:update') || perms.includes('dishes:delete');
   const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
@@ -90,9 +97,11 @@ export function DishesPage() {
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-ink">Dishes</h1>
           <p className="mt-1 text-sm text-secondary">Reusable dishes for event planning. Only active dishes can be added to events.</p>
         </div>
-        <button type="button" onClick={() => setShowCreate(true)} className="flex items-center gap-2 rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground shadow-lift transition hover:bg-primary-dark">
-          <PlusIcon className="h-4 w-4" />New Dish
-        </button>
+        {canCreate && (
+          <button type="button" onClick={() => setShowCreate(true)} className="flex items-center gap-2 rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground shadow-lift transition hover:bg-primary-dark">
+            <PlusIcon className="h-4 w-4" />New Dish
+          </button>
+        )}
       </div>
 
       {notice && (
@@ -132,7 +141,9 @@ export function DishesPage() {
         <div className="rounded-2xl border border-dashed border-border-strong/70 bg-card p-12 text-center">
           <p className="text-base font-bold text-ink">No dishes found</p>
           <p className="mx-auto mt-1.5 max-w-sm text-sm text-secondary">{search ? 'Try a different search.' : 'Create your first dish to reuse it in events.'}</p>
-          <button type="button" onClick={() => setShowCreate(true)} className="mt-5 rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary-dark"><span className="inline-flex items-center gap-2"><PlusIcon className="h-4 w-4" />Create Dish</span></button>
+          {canCreate && (
+            <button type="button" onClick={() => setShowCreate(true)} className="mt-5 rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary-dark"><span className="inline-flex items-center gap-2"><PlusIcon className="h-4 w-4" />Create Dish</span></button>
+          )}
         </div>
       ) : (
         <>
@@ -164,10 +175,14 @@ export function DishesPage() {
                     <td className="px-4 py-3 text-xs text-secondary">{new Date(dish.createdAt).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' })}</td>
                     <td className="px-4 py-3 text-right">
                       <div className="flex items-center justify-end gap-2">
-                        <button type="button" onClick={() => setEditing(dish)} className="inline-flex items-center gap-1.5 rounded-lg border border-border-strong/60 px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-primary hover:text-primary"><PencilIcon className="h-3.5 w-3.5" />Edit</button>
-                        <button type="button" onClick={() => void toggleStatus(dish)} className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${dish.isActive ? 'border border-danger/40 text-danger hover:bg-danger-soft' : 'border border-emerald-300 text-emerald-800 hover:bg-emerald-50'}`}>
-                          {dish.isActive ? 'Deactivate' : 'Activate'}
-                        </button>
+                        {canUpdate && (
+                          <button type="button" onClick={() => setEditing(dish)} className="inline-flex items-center gap-1.5 rounded-lg border border-border-strong/60 px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-primary hover:text-primary"><PencilIcon className="h-3.5 w-3.5" />Edit</button>
+                        )}
+                        {canToggleStatus && (
+                          <button type="button" onClick={() => void toggleStatus(dish)} className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${dish.isActive ? 'border border-danger/40 text-danger hover:bg-danger-soft' : 'border border-emerald-300 text-emerald-800 hover:bg-emerald-50'}`}>
+                            {dish.isActive ? 'Deactivate' : 'Activate'}
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

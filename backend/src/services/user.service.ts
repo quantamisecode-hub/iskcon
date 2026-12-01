@@ -8,7 +8,7 @@ import { ApiError } from '../middleware/error.middleware.js';
 import { ERROR_CODES } from '../constants/errorCodes.js';
 import { hashPassword, checkPasswordPolicy } from '../utils/password.js';
 import { toSafeUser, type AuthenticatedUser } from '../utils/safeUser.js';
-import { DEFAULT_ROLE_PERMISSIONS } from '../constants/permissions.js';
+import { DEFAULT_ROLE_PERMISSIONS, EMPTY_PERMISSIONS_SENTINEL } from '../constants/permissions.js';
 import type { DbClient } from '../repositories/user.repository.js';
 import { disconnectUser, setUserRoleRoom } from '../lib/socket.js';
 
@@ -79,6 +79,13 @@ export const userService = {
     },
     context: { ipAddress?: string; userAgent?: string },
   ): Promise<AuthenticatedUser> {
+    if (actor.role !== 'ADMIN' && input.role === 'ADMIN') {
+      throw new ApiError({
+        statusCode: 403,
+        code: ERROR_CODES.FORBIDDEN,
+        message: 'Only an Admin can create an Admin account.',
+      });
+    }
     const email = input.email.toLowerCase();
     const policy = checkPasswordPolicy(input.password);
     if (!policy.ok) {
@@ -94,6 +101,7 @@ export const userService = {
       });
     }
 
+    const sanitizedPermissions = input.permissions?.filter((p) => p !== EMPTY_PERMISSIONS_SENTINEL);
     const passwordHash = await hashPassword(input.password);
     const created = await prisma.$transaction(async (tx) => {
       const user = await userRepository.create(
@@ -101,9 +109,11 @@ export const userService = {
         tx,
       );
 
-      if (input.permissions && input.permissions.length > 0) {
+      if (sanitizedPermissions !== undefined) {
+        const rowsToInsert =
+          sanitizedPermissions.length > 0 ? sanitizedPermissions : [EMPTY_PERMISSIONS_SENTINEL];
         await tx.userPermission.createMany({
-          data: input.permissions.map((p) => ({ userId: user.id, permission: p })),
+          data: rowsToInsert.map((p) => ({ userId: user.id, permission: p })),
           skipDuplicates: true,
         });
       }
@@ -125,7 +135,7 @@ export const userService = {
             email: user.email,
             role: user.role,
             isActive: user.isActive,
-            permissions: input.permissions ?? null,
+            permissions: sanitizedPermissions ?? null,
           },
           ipAddress: context.ipAddress,
           userAgent: context.userAgent,
@@ -134,7 +144,13 @@ export const userService = {
       );
       return user;
     });
-    return toSafeUser(created, input.permissions);
+    const persisted =
+      sanitizedPermissions !== undefined
+        ? sanitizedPermissions.length > 0
+          ? sanitizedPermissions
+          : [EMPTY_PERMISSIONS_SENTINEL]
+        : undefined;
+    return toSafeUser(created, persisted);
   },
 
   async updateUser(
@@ -146,6 +162,13 @@ export const userService = {
     const target = await userRepository.findById(targetUserId);
     if (!target) {
       throw new ApiError({ statusCode: 404, code: ERROR_CODES.NOT_FOUND, message: 'User not found.' });
+    }
+    if (actor.role !== 'ADMIN' && (target.role === 'ADMIN' || patch.role === 'ADMIN')) {
+      throw new ApiError({
+        statusCode: 403,
+        code: ERROR_CODES.FORBIDDEN,
+        message: 'Only an Admin can modify or assign Admin accounts.',
+      });
     }
 
     if (patch.email && patch.email.toLowerCase() !== target.email) {
@@ -222,6 +245,13 @@ export const userService = {
     if (!target) {
       throw new ApiError({ statusCode: 404, code: ERROR_CODES.NOT_FOUND, message: 'User not found.' });
     }
+    if (actor.role !== 'ADMIN' && target.role === 'ADMIN') {
+      throw new ApiError({
+        statusCode: 403,
+        code: ERROR_CODES.FORBIDDEN,
+        message: 'Only an Admin can change an Admin account’s status.',
+      });
+    }
     const deactivate = status === 'INACTIVE';
 
     if (deactivate && actor.id === target.id) {
@@ -288,6 +318,13 @@ export const userService = {
     if (!target) {
       throw new ApiError({ statusCode: 404, code: ERROR_CODES.NOT_FOUND, message: 'User not found.' });
     }
+    if (actor.role !== 'ADMIN' && target.role === 'ADMIN') {
+      throw new ApiError({
+        statusCode: 403,
+        code: ERROR_CODES.FORBIDDEN,
+        message: 'Only an Admin can reset an Admin account’s password.',
+      });
+    }
 
     const policy = checkPasswordPolicy(newPassword);
     if (!policy.ok) {
@@ -332,6 +369,13 @@ export const userService = {
     }
     if (actor.id === target.id) {
       throw new ApiError({ statusCode: 403, code: ERROR_CODES.FORBIDDEN, message: 'You cannot delete your own account.' });
+    }
+    if (actor.role !== 'ADMIN' && target.role === 'ADMIN') {
+      throw new ApiError({
+        statusCode: 403,
+        code: ERROR_CODES.FORBIDDEN,
+        message: 'Only an Admin can delete an Admin account.',
+      });
     }
     if (target.role === 'ADMIN') {
       const activeAdmins = await userRepository.countActiveAdmins();
@@ -391,7 +435,7 @@ export const userService = {
       select: { permission: true },
     });
     if (rows.length > 0) {
-      return rows.map((r) => r.permission);
+      return rows.map((r) => r.permission).filter((p) => p !== EMPTY_PERMISSIONS_SENTINEL);
     }
     return DEFAULT_ROLE_PERMISSIONS[target.role] ?? [];
   },
@@ -406,22 +450,30 @@ export const userService = {
     if (!target) {
       throw new ApiError({ statusCode: 404, code: ERROR_CODES.NOT_FOUND, message: 'User not found.' });
     }
+    if (actor.role !== 'ADMIN' && target.role === 'ADMIN') {
+      throw new ApiError({
+        statusCode: 403,
+        code: ERROR_CODES.FORBIDDEN,
+        message: 'Only an Admin can modify an Admin account’s permissions.',
+      });
+    }
+
+    const sanitized = Array.from(new Set(permissions.filter((p) => p !== EMPTY_PERMISSIONS_SENTINEL)));
+    const rowsToPersist = sanitized.length > 0 ? sanitized : [EMPTY_PERMISSIONS_SENTINEL];
 
     await prisma.$transaction(async (tx) => {
       await tx.userPermission.deleteMany({ where: { userId: targetUserId } });
-      if (permissions.length > 0) {
-        await tx.userPermission.createMany({
-          data: permissions.map((p) => ({ userId: targetUserId, permission: p })),
-          skipDuplicates: true,
-        });
-      }
+      await tx.userPermission.createMany({
+        data: rowsToPersist.map((p) => ({ userId: targetUserId, permission: p })),
+        skipDuplicates: true,
+      });
       await auditLogRepository.create(
         {
           userId: actor.id,
           action: 'UPDATE_USER_PERMISSIONS',
           entityType: 'USER',
           entityId: targetUserId,
-          newValues: { permissionsCount: permissions.length, permissions },
+          newValues: { permissionsCount: sanitized.length, permissions: sanitized },
           ipAddress: context.ipAddress,
           userAgent: context.userAgent,
         },
@@ -429,7 +481,7 @@ export const userService = {
       );
     });
 
-    return permissions;
+    return sanitized;
   },
 };
 

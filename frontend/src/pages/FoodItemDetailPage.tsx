@@ -4,6 +4,7 @@ import { fetchFoodItemDetail, fetchInventoryValuation, fetchStockLots, formatINR
 import { Skeleton } from '../components/ui/Skeleton';
 import { ArrowLeftIcon, PencilIcon, TruckIcon } from '../components/ui/icons';
 import { useAuth } from '../hooks/useAuth';
+import { hasFrontendPermission } from '../constants/permissions';
 import { APP_CONSTANTS } from '../constants/appConstants';
 import { useStockModals } from '../features/inventory/context/StockModalContext';
 import { EditStockLotModal } from '../features/inventory/components/EditStockLotModal';
@@ -25,7 +26,10 @@ const LOT_STATUS_LABEL: Record<StockLotRow['status'], string> = {
 export function FoodItemDetailPage() {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
-  const isAdmin = user?.role === 'ADMIN';
+  const canViewLots = hasFrontendPermission(user, 'inventory:read');
+  const canStockIn = hasFrontendPermission(user, 'inventory:create');
+  const canUpdateLot = hasFrontendPermission(user, 'inventory:update');
+  const canStockOut = hasFrontendPermission(user, 'inventory:delete');
   const { openStockIn, openStockOut } = useStockModals();
 
   const [detail, setDetail] = useState<FoodItemDetail | null>(null);
@@ -42,7 +46,7 @@ export function FoodItemDetailPage() {
     try {
       const d = await fetchFoodItemDetail(id);
       setDetail(d);
-      if (isAdmin) {
+      if (canViewLots) {
         fetchStockLots({ foodItemId: id, pageSize: 100 })
           .then((page) => {
             // Oldest-first is the natural FIFO reading order.
@@ -70,7 +74,7 @@ export function FoodItemDetailPage() {
     window.addEventListener('inventory-refresh', onRefresh);
     return () => window.removeEventListener('inventory-refresh', onRefresh);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, isAdmin]);
+  }, [id, canViewLots]);
 
   if (isLoading) {
     return (
@@ -117,8 +121,10 @@ export function FoodItemDetailPage() {
           <span className={`inline-flex rounded-full border px-3 py-1 text-[11px] font-bold uppercase tracking-wider ${foodItem.isActive ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-100 text-slate-600'}`}>
             {foodItem.isActive ? 'Active' : 'Inactive'}
           </span>
-          <button type="button" onClick={() => openStockIn(itemForModal, () => void load())} className="rounded-xl bg-primary px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-primary-foreground transition hover:bg-primary-dark">+ Stock In</button>
-          {currentQuantity > 0 && (
+          {canStockIn && (
+            <button type="button" onClick={() => openStockIn(itemForModal, () => void load())} className="rounded-xl bg-primary px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-primary-foreground transition hover:bg-primary-dark">+ Stock In</button>
+          )}
+          {canStockOut && currentQuantity > 0 && (
             <button type="button" onClick={() => openStockOut(itemForModal, () => void load())} className="inline-flex items-center gap-1.5 rounded-xl border border-danger/40 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-danger transition hover:bg-danger-soft"><TruckIcon className="h-4 w-4" />− Stock Out</button>
           )}
         </div>
@@ -135,7 +141,9 @@ export function FoodItemDetailPage() {
         <section className="rounded-2xl border border-border bg-card p-6 shadow-sm xl:col-span-2">
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-xs font-bold uppercase tracking-[0.2em] text-secondary">Recent Transactions</h2>
-            <Link to="/inventory/ledger" className="text-xs font-bold text-primary hover:underline">View Full Ledger →</Link>
+            {canViewLots && (
+              <Link to="/inventory/ledger" className="text-xs font-bold text-primary hover:underline">View Full Ledger →</Link>
+            )}
           </div>
           {recentTransactions.length === 0 ? (
             <p className="mt-4 text-sm text-secondary">No transactions yet for this item.</p>
@@ -202,7 +210,7 @@ export function FoodItemDetailPage() {
         </div>
       </div>
 
-      {isAdmin && (
+      {canViewLots && (
         <section className="rounded-2xl border border-border bg-card p-6 shadow-sm">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
@@ -283,15 +291,17 @@ export function FoodItemDetailPage() {
                         </span>
                       </td>
                       <td className="px-3 py-2.5 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setEditingLot(lot)}
-                          title="Edit Stock Lot"
-                          aria-label={`Edit stock lot ${lot.lotNumber}`}
-                          className="inline-flex items-center justify-center rounded-lg border border-border-strong/60 p-1.5 text-secondary transition hover:border-primary hover:text-primary hover:bg-primary/5"
-                        >
-                          <PencilIcon className="h-3.5 w-3.5" />
-                        </button>
+                        {canUpdateLot && (
+                          <button
+                            type="button"
+                            onClick={() => setEditingLot(lot)}
+                            title="Edit Stock Lot"
+                            aria-label={`Edit stock lot ${lot.lotNumber}`}
+                            className="inline-flex items-center justify-center rounded-lg border border-border-strong/60 p-1.5 text-secondary transition hover:border-primary hover:text-primary hover:bg-primary/5"
+                          >
+                            <PencilIcon className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}

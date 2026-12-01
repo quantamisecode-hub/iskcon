@@ -402,7 +402,10 @@ export const foodItemService = {
       });
 
       // Link the ledger row to the lot that now backs this stock-in.
-      await tx.inventoryTransaction.update({ where: { id: transaction.id }, data: { stockLotId: lot.id } });
+      await tx.inventoryTransaction.update({
+        where: { id: transaction.id },
+        data: { stockLotId: lot.id, sourceBatchNumber: lot.lotNumber },
+      });
 
       return { foodItem: food, inventory: updatedInventory, transaction, lot, idempotent: false };
     });
@@ -850,7 +853,7 @@ export const foodItemService = {
       }
     }
 
-    let totalItems = foodItems.length;
+    const totalItems = foodItems.length;
     let totalStockLines = 0;
     let lowStock = 0;
     let reorderRequired = 0;

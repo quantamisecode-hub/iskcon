@@ -3,7 +3,13 @@
 # =============================================================
 
 Write-Host "1. Building Backend and Frontend..." -ForegroundColor Cyan
+if (Test-Path "$PSScriptRoot\backend\dist") {
+    Remove-Item -Recurse -Force "$PSScriptRoot\backend\dist"
+}
 npm run build
+if ($LASTEXITCODE -ne 0) {
+    throw "Build failed with exit code $LASTEXITCODE"
+}
 
 $deployDir = Join-Path $PSScriptRoot "cpanel-deploy"
 $zipPath = Join-Path $PSScriptRoot "cpanel-deploy.zip"
@@ -29,10 +35,8 @@ Write-Host "3b. Bundling pre-generated Prisma client with Linux binaries..." -Fo
 Copy-Item -Recurse "backend\node_modules\@prisma" "$deployDir\node_modules\@prisma"
 Copy-Item -Recurse "backend\node_modules\.prisma" "$deployDir\node_modules\.prisma"
 
-# Remove Windows binary from the cPanel bundle to reduce zip size
-if (Test-Path "$deployDir\node_modules\.prisma\client\query_engine-windows.dll.node") {
-    Remove-Item -Force "$deployDir\node_modules\.prisma\client\query_engine-windows.dll.node"
-}
+# Remove Windows binaries & temp files from the cPanel bundle to reduce zip size
+Get-ChildItem -Path "$deployDir\node_modules\.prisma\client\query_engine-windows*" -ErrorAction SilentlyContinue | Remove-Item -Force
 
 Write-Host "4. Generating clean production package.json (no devDependencies, no Windows lockfile)..." -ForegroundColor Cyan
 $pkgJson = @'
@@ -92,8 +96,29 @@ AUTH_RATE_LIMIT_MAX=10
 LOG_LEVEL=info
 '@ | Out-File -FilePath "$deployDir\.env.example" -Encoding utf8
 
-Write-Host "7. Compressing to $zipPath..." -ForegroundColor Cyan
-Compress-Archive -Path "$deployDir\*" -DestinationPath $zipPath -Force
+Write-Host "7. Compressing to $zipPath (with Unix '/' paths for Linux cPanel)..." -ForegroundColor Cyan
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zipStream = [System.IO.File]::Open($zipPath, [System.IO.FileMode]::Create)
+try {
+    $archive = New-Object System.IO.Compression.ZipArchive($zipStream, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $baseLen = $deployDir.TrimEnd('\', '/').Length + 1
+        Get-ChildItem -Path $deployDir -Recurse -File -Force | ForEach-Object {
+            $rel = $_.FullName.Substring($baseLen).Replace('\', '/')
+            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $archive,
+                $_.FullName,
+                $rel,
+                [System.IO.Compression.CompressionLevel]::Optimal
+            ) | Out-Null
+        }
+    } finally {
+        $archive.Dispose()
+    }
+} finally {
+    $zipStream.Dispose()
+}
 Copy-Item $zipPath (Join-Path $PSScriptRoot "cpanel_deploy.zip") -Force
 
 Write-Host "`nReady! Upload cpanel-deploy.zip or cpanel_deploy.zip to cPanel." -ForegroundColor Green

@@ -45,18 +45,20 @@ export function EventForm({
   const [notes, setNotes] = useState(event?.notes ?? '');
   const [donationAmount, setDonationAmount] = useState<string>(String(event?.donationAmount ?? ''));
   const [donationGivenBy, setDonationGivenBy] = useState(event?.donationGivenBy ?? '');
-  const [eventCreatorId, setEventCreatorId] = useState<string>('');
+  const [eventCreatorId, setEventCreatorId] = useState<string>(
+    event && event.createdBy !== event.adminId ? event.createdBy : '',
+  );
   const [creators, setCreators] = useState<ManagedUser[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
-    if (user?.role === 'ADMIN' && mode === 'create') {
+    if (user?.role === 'ADMIN') {
       fetchUsers({ role: 'EVENT_CREATOR', isActive: 'true', pageSize: 100 })
         .then((res) => setCreators(res.users))
         .catch(() => setCreators([]));
     }
-  }, [user?.role, mode]);
+  }, [user?.role]);
 
   useEffect(() => {
     setError(null);
@@ -122,8 +124,13 @@ export function EventForm({
       mobileNumber: mobile,
       location: location.trim() || null,
       notes: notes.trim() || null,
-      donationAmount: donationAmount ? Number.parseFloat(donationAmount) : null,
-      donationGivenBy: donationGivenBy.trim() || null,
+      ...(mode === 'edit' && user?.role === 'ADMIN'
+        ? {
+            donationAmount: donationAmount ? Number.parseFloat(donationAmount) : null,
+            donationGivenBy: donationGivenBy.trim() || null,
+            eventCreatorId: eventCreatorId || null,
+          }
+        : {}),
       ...(mode === 'create' ? { status, eventCreatorId: eventCreatorId || undefined } : {}),
     };
 
@@ -153,7 +160,7 @@ export function EventForm({
       {/* Basic Information */}
       <fieldset className="space-y-4">
         <legend className="text-[10px] font-bold uppercase tracking-[0.22em] text-secondary">Basic Information</legend>
-        {user?.role === 'ADMIN' && mode === 'create' && (
+        {user?.role === 'ADMIN' && (
           <div>
             <FieldLabel htmlFor="event-creator" className="mb-1.5 block text-xs font-semibold text-ink">
               Event Creator (optional)
@@ -209,8 +216,8 @@ export function EventForm({
           </select>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3">
+          <div className="min-w-0">
             <FieldLabel htmlFor="event-date" className="mb-1.5 block text-xs font-semibold text-ink">
               Date *
             </FieldLabel>
@@ -222,7 +229,7 @@ export function EventForm({
             />
             <p className="mt-1.5 text-[10px] text-muted">DD/MM/YYYY — click the calendar icon to pick a date.</p>
           </div>
-          <div>
+          <div className="min-w-0">
             <FieldLabel htmlFor="event-people" className="mb-1.5 block text-xs font-semibold text-ink">
               Number of people *
             </FieldLabel>
@@ -235,10 +242,10 @@ export function EventForm({
               value={numberOfPeople}
               onChange={(e) => setNumberOfPeople(e.target.value)}
               placeholder="500"
-              className="w-full rounded-xl border border-border-strong/70 bg-white px-3.5 py-2.5 text-sm text-ink placeholder:text-muted outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/25"
+              className="w-full min-w-0 rounded-xl border border-border-strong/70 bg-white px-3.5 py-2.5 text-sm text-ink placeholder:text-muted outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/25"
             />
           </div>
-          <div>
+          <div className="min-w-0 sm:col-span-2 md:col-span-1">
             <FieldLabel htmlFor="event-serving-type" className="mb-1.5 block text-xs font-semibold text-ink">
               Type
             </FieldLabel>
@@ -246,7 +253,7 @@ export function EventForm({
               id="event-serving-type"
               value={servingType}
               onChange={(e) => setServingType(e.target.value)}
-              className="w-full rounded-xl border border-border-strong/70 bg-white px-3.5 py-2.5 text-sm text-ink outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/25"
+              className="w-full min-w-0 rounded-xl border border-border-strong/70 bg-white px-3.5 py-2.5 text-sm text-ink outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/25"
             >
               <option value="">Select…</option>
               {SERVING_TYPES.map((type) => (
@@ -256,8 +263,8 @@ export function EventForm({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="min-w-0">
             <FieldLabel htmlFor="event-start" className="mb-1.5 block text-xs font-semibold text-ink">
               Start time *
             </FieldLabel>
@@ -267,12 +274,12 @@ export function EventForm({
               required
               value={startTime}
               onChange={(e) => setStartTime(e.target.value)}
-              className="w-full rounded-xl border border-border-strong/70 bg-white px-3.5 py-2.5 text-sm text-ink outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/25"
+              className="w-full min-w-0 rounded-xl border border-border-strong/70 bg-white px-3.5 py-2.5 text-sm text-ink outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/25"
             />
             <p className="mt-1.5 text-[10px] text-muted">24-hour format (HH:MM).</p>
           </div>
           {mode === 'create' && (
-            <div>
+            <div className="min-w-0">
               <FieldLabel htmlFor="event-status" className="mb-1.5 block text-xs font-semibold text-ink">
                 Status
               </FieldLabel>
@@ -280,7 +287,7 @@ export function EventForm({
                 id="event-status"
                 value={status}
                 onChange={(e) => setStatus(e.target.value as 'DRAFT' | 'PLANNING')}
-                className="w-full rounded-xl border border-border-strong/70 bg-white px-3.5 py-2.5 text-sm text-ink outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/25"
+                className="w-full min-w-0 rounded-xl border border-border-strong/70 bg-white px-3.5 py-2.5 text-sm text-ink outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/25"
               >
                 <option value="DRAFT">Draft</option>
                 <option value="PLANNING">Planning</option>
@@ -295,7 +302,7 @@ export function EventForm({
       <fieldset className="space-y-4 border-t border-border pt-4">
         <legend className="text-[10px] font-bold uppercase tracking-[0.22em] text-secondary">Address</legend>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div>
+          <div className="min-w-0">
             <FieldLabel htmlFor="event-contact" className="mb-1.5 block text-xs font-semibold text-ink">
               Contact Person <span className="text-danger">*</span>
             </FieldLabel>
@@ -306,10 +313,10 @@ export function EventForm({
               onChange={(e) => setContactPerson(e.target.value)}
               maxLength={APP_CONSTANTS.event.contactPersonMaxLength}
               placeholder="Primary contact at the venue"
-              className="w-full rounded-xl border border-border-strong/70 bg-white px-3.5 py-2.5 text-sm text-ink placeholder:text-muted outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/25"
+              className="w-full min-w-0 rounded-xl border border-border-strong/70 bg-white px-3.5 py-2.5 text-sm text-ink placeholder:text-muted outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/25"
             />
           </div>
-          <div>
+          <div className="min-w-0">
             <FieldLabel htmlFor="event-mobile" className="mb-1.5 block text-xs font-semibold text-ink">
               Mobile Number <span className="text-danger">*</span>
             </FieldLabel>
@@ -321,7 +328,7 @@ export function EventForm({
               onChange={(e) => setMobileNumber(e.target.value)}
               maxLength={APP_CONSTANTS.event.mobileNumberMaxLength}
               placeholder="e.g. +91 98765 43210"
-              className="w-full rounded-xl border border-border-strong/70 bg-white px-3.5 py-2.5 text-sm text-ink placeholder:text-muted outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/25"
+              className="w-full min-w-0 rounded-xl border border-border-strong/70 bg-white px-3.5 py-2.5 text-sm text-ink placeholder:text-muted outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/25"
             />
           </div>
         </div>
@@ -371,12 +378,12 @@ export function EventForm({
         </div>
       </fieldset>
 
-      {/* Donation - ADMIN only: optional donation amount + donor */}
-      {user?.role === 'ADMIN' && (
+      {/* Donation - ADMIN only (edit mode only): optional donation amount + donor */}
+      {mode === 'edit' && user?.role === 'ADMIN' && (
       <fieldset className="space-y-4 border-t border-border pt-4">
         <legend className="text-[10px] font-bold uppercase tracking-[0.22em] text-secondary">Donation</legend>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div>
+          <div className="min-w-0">
             <FieldLabel htmlFor="event-donation-amount" className="mb-1.5 block text-xs font-semibold text-ink">
               ₹ Donation amount
             </FieldLabel>
@@ -388,13 +395,13 @@ export function EventForm({
               value={donationAmount}
               onChange={(e) => setDonationAmount(e.target.value)}
               placeholder="0.00"
-              className="w-full rounded-xl border border-border-strong/70 bg-white px-3.5 py-2.5 text-sm text-ink placeholder:text-muted outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/25"
+              className="w-full min-w-0 rounded-xl border border-border-strong/70 bg-white px-3.5 py-2.5 text-sm text-ink placeholder:text-muted outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/25"
             />
             <p className="mt-1.5 text-[10px] text-muted">Optional monetary donation amount.</p>
           </div>
-          <div>
+          <div className="min-w-0">
             <FieldLabel htmlFor="event-donation-given-by" className="mb-1.5 block text-xs font-semibold text-ink">
-              Donation given by
+              Donated By
             </FieldLabel>
             <input
               id="event-donation-given-by"
@@ -402,7 +409,7 @@ export function EventForm({
               value={donationGivenBy}
               onChange={(e) => setDonationGivenBy(e.target.value)}
               placeholder="e.g. Devotee Name"
-              className="w-full rounded-xl border border-border-strong/70 bg-white px-3.5 py-2.5 text-sm text-ink placeholder:text-muted outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/25"
+              className="w-full min-w-0 rounded-xl border border-border-strong/70 bg-white px-3.5 py-2.5 text-sm text-ink placeholder:text-muted outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/25"
             />
             <p className="mt-1.5 text-[10px] text-muted">Name of the person or organization that gave the donation.</p>
           </div>
@@ -410,7 +417,7 @@ export function EventForm({
       </fieldset>
       )}
 
-      <div className="flex items-center justify-end gap-3 border-t border-border pt-4">
+      <div className="flex flex-col-reverse gap-3 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-end">
         <button
           type="button"
           onClick={onCancel}

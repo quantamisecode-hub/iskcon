@@ -38,6 +38,26 @@ export interface PendingRequestsSummary {
   items: PendingRequestItem[];
 }
 
+export interface DashboardMaterialReturnItem {
+  id: string;
+  returnCode: string;
+  eventId: string;
+  eventName: string;
+  eventCode: string;
+  requesterId: string;
+  requesterName: string;
+  requestedAt: string;
+  itemCount: number;
+  quantitySummary: string;
+  totalEstimatedValue: number | null;
+  status: string;
+}
+
+export interface DashboardMaterialReturnsSummary {
+  pendingCount: number;
+  items: DashboardMaterialReturnItem[];
+}
+
 export interface LowStockItem {
   id: string;
   name: string;
@@ -116,6 +136,71 @@ export interface AdminDashboardSummary {
   hasData?: boolean;
   notEnoughDataFor?: string[];
   pendingRequests: PendingRequestsSummary;
+  materialReturns?: DashboardMaterialReturnsSummary;
+}
+
+export interface DashboardExecutionTask {
+  id: string;
+  eventId: string;
+  eventCode: string;
+  eventName: string;
+  eventDate: string;
+  startTime: string;
+  location: string | null;
+  eventStatus: EventStatus;
+  status: string;
+  updatedAt: string;
+}
+
+export interface DashboardAssignedEvent extends DashboardEvent {
+  executionStatus: string | null;
+}
+
+export interface DashboardIssuedMaterialItem {
+  id: string;
+  eventId: string | null;
+  eventName: string;
+  eventCode: string | null;
+  itemName: string;
+  unit: string;
+  quantity: number;
+  createdAt: string;
+  remarks: string | null;
+}
+
+export interface DashboardScopedReturnItem {
+  id: string;
+  returnCode: string;
+  eventId: string;
+  eventName: string;
+  eventCode: string;
+  status: string;
+  requestedAt: string;
+  itemCount: number;
+}
+
+export interface EventCreatorDashboardSummary {
+  role: 'EVENT_CREATOR';
+  generatedAt: string;
+  timezone: string;
+  today: string;
+  stats: {
+    totalCreated: number;
+    upcomingCount: number;
+    completedCount: number;
+    pendingCount: number;
+    readyCount: number;
+    cancelledCount: number;
+    attentionCount: number;
+    pendingRequestCount: number;
+  };
+  statusBreakdown: Record<EventStatus, number>;
+  todaysEvents: DashboardEvent[];
+  upcomingEvents: DashboardEvent[];
+  attentionEvents: (DashboardEvent & { reasons: string[] })[];
+  recentEvents: (DashboardEvent & { createdAt: string })[];
+  pendingRequests: PendingRequestsSummary;
+  recentReturns: DashboardScopedReturnItem[];
 }
 
 export interface ExecutorDashboardSummary {
@@ -125,11 +210,31 @@ export interface ExecutorDashboardSummary {
   today: string;
   todaysEvents: DashboardEvent[];
   upcomingEvents: DashboardEvent[];
+  assignedEvents?: DashboardAssignedEvent[];
+  executionTasks?: DashboardExecutionTask[];
+  issuedMaterials?: DashboardIssuedMaterialItem[];
+  materialReturns?: {
+    pendingCount: number;
+    items: DashboardScopedReturnItem[];
+  };
   pendingRequests: PendingRequestsSummary;
+  stats?: {
+    assignedEventsCount: number;
+    upcomingCount: number;
+    inProgressCount: number;
+    pendingExecutionCount: number;
+    completedCount: number;
+    pendingRequestsCount: number;
+    issuedMaterialsCount: number;
+    pendingReturnsCount: number;
+  };
   kpis?: { pendingRequestCount?: number };
 }
 
-export type DashboardSummary = AdminDashboardSummary | ExecutorDashboardSummary;
+export type DashboardSummary =
+  | AdminDashboardSummary
+  | EventCreatorDashboardSummary
+  | ExecutorDashboardSummary;
 
 /** GET /api/v1/dashboard/summary */
 export async function fetchDashboardSummary(): Promise<DashboardSummary> {

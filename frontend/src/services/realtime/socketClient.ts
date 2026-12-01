@@ -31,6 +31,8 @@ export type NotificationPayload = {
 };
 
 export type NotificationListeners = {
+  onConnect?: () => void;
+  onDisconnect?: () => void;
   onNew?: (payload: NotificationPayload) => void;
   onUnread?: (count: number) => void;
   onMaterialRequest?: (event: string, payload: unknown) => void;
@@ -45,6 +47,10 @@ export type NotificationListeners = {
 
 let socket: Socket | null = null;
 const listeners = new Set<NotificationListeners>();
+
+export function isSocketConnected(): boolean {
+  return Boolean(socket?.connected);
+}
 
 function getSocketUrl(): string {
   // VITE_API_URL includes /api/v1; Socket.IO is served from the origin root.
@@ -112,23 +118,31 @@ export function connectRealtimeSocket(listenersInput?: NotificationListeners): S
 
     socket.on('connect', () => {
       console.debug('[realtime] socket connected', socket?.id);
+      for (const l of listeners) l.onConnect?.();
     });
     socket.on('disconnect', (reason) => {
       console.debug('[realtime] socket disconnected', reason);
+      for (const l of listeners) l.onDisconnect?.();
     });
     socket.on('connect_error', (err) => {
       console.debug('[realtime] connect_error', err.message);
     });
   }
 
-  if (!socket.connected) socket.connect();
+  if (socket.connected) {
+    listenersInput?.onConnect?.();
+  } else {
+    socket.connect();
+  }
   return socket;
 }
 
 export function disconnectRealtimeSocket(listener?: NotificationListeners) {
   if (listener) listeners.delete(listener);
   if (listeners.size === 0 && socket) {
+    socket.removeAllListeners();
     socket.disconnect();
+    socket = null;
   }
 }
 

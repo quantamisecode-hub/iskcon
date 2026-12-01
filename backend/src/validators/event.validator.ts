@@ -64,6 +64,7 @@ export const updateEventSchema = z
     servingType: z.enum(SERVING_TYPES).optional().nullable(),
     contactPerson: z.string().trim().max(APP_CONSTANTS.event.contactPersonMaxLength).optional().nullable(),
     mobileNumber: z.string().trim().max(APP_CONSTANTS.event.mobileNumberMaxLength).optional().nullable(),
+    eventCreatorId: z.string().trim().uuid().optional().nullable(),
   })
   .strict();
 
@@ -95,6 +96,23 @@ export const dispatchEventSchema = z
 export const cancelEventSchema = z
   .object({
     reason: z.string().trim().min(1, 'A cancellation reason is required.').max(1000),
+  })
+  .strict();
+
+export const issueEventMaterialsSchema = z
+  .object({
+    notes: z.string().trim().max(1000).optional().nullable(),
+    items: z
+      .array(
+        z
+          .object({
+            foodItemId: z.string().uuid(),
+            quantity: z.number().positive().max(999_999_999.999),
+          })
+          .strict(),
+      )
+      .min(1, 'Select at least one material to issue.')
+      .max(200),
   })
   .strict();
 

@@ -1,5 +1,5 @@
 -- =============================================================================
--- FOOD INVENTORY SYSTEM: CPANEL DATABASE MIGRATION SYNC (Up to 2026-11-25)
+-- FOOD INVENTORY SYSTEM: CPANEL DATABASE MIGRATION SYNC (Up to 2026-11-29)
 -- Safe to run in phpMyAdmin on MariaDB (quanusse_iskon)
 -- =============================================================================
 
@@ -13,6 +13,8 @@ ALTER TABLE `User`
 ALTER TABLE `StockLot`
     ADD COLUMN IF NOT EXISTS `stockType` ENUM('CHARITY', 'EXPENSE') NULL,
     ADD COLUMN IF NOT EXISTS `donorName` VARCHAR(200) NULL;
+
+CREATE INDEX IF NOT EXISTS `StockLot_stockType_idx` ON `StockLot` (`stockType`);
 
 -- 3. Create `EventExpense` table
 CREATE TABLE IF NOT EXISTS `EventExpense` (
@@ -33,9 +35,28 @@ CREATE TABLE IF NOT EXISTS `EventExpense` (
     PRIMARY KEY (`id`)
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 
--- 4. Add Foreign Keys for `EventExpense` (ignore if already added)
-ALTER TABLE `EventExpense`
-    ADD CONSTRAINT `EventExpense_eventId_fkey` FOREIGN KEY (`eventId`) REFERENCES `Event`(`id`) ON DELETE CASCADE ON UPDATE CASCADE;
+-- 4. Add Foreign Keys for `EventExpense` (safe/idempotent on all MySQL & MariaDB versions)
+SET @fk1 := (
+    SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS
+    WHERE CONSTRAINT_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'EventExpense'
+      AND CONSTRAINT_NAME = 'EventExpense_eventId_fkey'
+);
+SET @sql1 := IF(@fk1 = 0, 'ALTER TABLE `EventExpense` ADD CONSTRAINT `EventExpense_eventId_fkey` FOREIGN KEY (`eventId`) REFERENCES `Event`(`id`) ON DELETE CASCADE ON UPDATE CASCADE', 'SELECT 1');
+PREPARE stmt1 FROM @sql1;
+EXECUTE stmt1;
+DEALLOCATE PREPARE stmt1;
+
+SET @fk2 := (
+    SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS
+    WHERE CONSTRAINT_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'EventExpense'
+      AND CONSTRAINT_NAME = 'EventExpense_createdBy_fkey'
+);
+SET @sql2 := IF(@fk2 = 0, 'ALTER TABLE `EventExpense` ADD CONSTRAINT `EventExpense_createdBy_fkey` FOREIGN KEY (`createdBy`) REFERENCES `User`(`id`) ON DELETE SET NULL ON UPDATE CASCADE', 'SELECT 1');
+PREPARE stmt2 FROM @sql2;
+EXECUTE stmt2;
+DEALLOCATE PREPARE stmt2;
 
 -- 5. Sync & populate Inventory cache from active StockLots (fixes 0 quantity display)
 INSERT INTO `Inventory` (`id`, `foodItemId`, `currentQuantity`, `updatedAt`)
@@ -77,6 +98,100 @@ VALUES
   ('e16e7506-2fb6-4a1b-8356-bde72a1b68d4', 'be0e27b5eb0f7a714a48d471dc26448467e0fba8b73d5792aee308c611d83b5d', '2026-11-20 15:15:48.979', '20261120210000_add_fifo_stock_lots', NULL, NULL, '2026-11-20 15:15:48.979', 1),
   ('c490a1f2-1234-4567-89ab-202611251200', '1e2b6735a667579197bee35880cf1b179bdfdb9240e7f888ebee09f0c110dbef', '2026-11-25 14:15:00.000', '20261125120000_add_stock_type_and_event_expenses', NULL, NULL, '2026-11-25 14:15:00.000', 1),
   ('d501b2e3-2345-5678-90bc-202611251300', 'e30676c9c32f8f256abe6674c9b4b5a53affea0de56d54b94a6b0b424227d94d', '2026-11-25 14:15:00.000', '20261125130000_add_stock_lot_donor_name', NULL, NULL, '2026-11-25 14:15:00.000', 1),
-  ('e612c3f4-3456-6789-01cd-202611251400', '1a6a45bbb617426e2d17df27788ff267f703ec492066aa0ebe8871123d095b88', '2026-11-25 14:15:00.000', '20261125140000_add_event_creator_role', NULL, NULL, '2026-11-25 14:15:00.000', 1);
+  ('e612c3f4-3456-6789-01cd-202611251400', '1a6a45bbb617426e2d17df27788ff267f703ec492066aa0ebe8871123d095b88', '2026-11-25 14:15:00.000', '20261125140000_add_event_creator_role', NULL, NULL, '2026-11-25 14:15:00.000', 1),
+  ('f723d4e5-4567-7890-12de-202611291325', '3a072c420be98a4c80c4079234628ce1f4cc76f61ef36a29effd61cd8b42a1a0', '2026-11-29 13:25:00.000', '20261129132500_return_lifo_cost_preservation', NULL, NULL, '2026-11-29 13:25:00.000', 1),
+  ('a834e5f6-5678-8901-23ef-202611291430', '0217a53b0f614431763a56206286262b75f1d239ee1ca9f0311a7a43b41af427', '2026-11-29 14:30:00.000', '20261129143000_reconcile_event_issue_links', NULL, NULL, '2026-11-29 14:30:00.000', 1);
+
+-- 8. Material Return Cost Preservation, Returned Stock Priority & LIFO Consumption
+ALTER TABLE `InventoryTransaction`
+    ADD COLUMN IF NOT EXISTS `sourceBatchNumber` VARCHAR(50) NULL,
+    ADD COLUMN IF NOT EXISTS `eventId` CHAR(36) NULL,
+    ADD COLUMN IF NOT EXISTS `issuedQty` DECIMAL(12, 3) NULL,
+    ADD COLUMN IF NOT EXISTS `returnedQty` DECIMAL(12, 3) NULL,
+    ADD COLUMN IF NOT EXISTS `approvedQty` DECIMAL(12, 3) NULL,
+    ADD COLUMN IF NOT EXISTS `approvedBy` VARCHAR(191) NULL;
+
+CREATE INDEX IF NOT EXISTS `InventoryTransaction_eventId_idx` ON `InventoryTransaction` (`eventId`);
+
+ALTER TABLE `StockLot`
+    ADD COLUMN IF NOT EXISTS `consumptionPriority` INT NOT NULL DEFAULT 1,
+    ADD COLUMN IF NOT EXISTS `isReturnedStock` BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS `originalLotId` CHAR(36) NULL,
+    ADD COLUMN IF NOT EXISTS `originalIssueTransactionId` CHAR(36) NULL,
+    ADD COLUMN IF NOT EXISTS `returnTransactionId` CHAR(36) NULL,
+    ADD COLUMN IF NOT EXISTS `materialReturnId` CHAR(36) NULL,
+    ADD COLUMN IF NOT EXISTS `approvedById` CHAR(36) NULL,
+    ADD COLUMN IF NOT EXISTS `approvedAt` DATETIME(3) NULL;
+
+CREATE INDEX IF NOT EXISTS `StockLot_consumption_idx` ON `StockLot` (`foodItemId`, `status`, `consumptionPriority`, `receivedDate`, `createdAt`);
+CREATE INDEX IF NOT EXISTS `StockLot_originalLotId_idx` ON `StockLot` (`originalLotId`);
+CREATE INDEX IF NOT EXISTS `StockLot_materialReturnId_idx` ON `StockLot` (`materialReturnId`);
+
+SET @fk3 := (
+    SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS
+    WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'StockLot' AND CONSTRAINT_NAME = 'StockLot_approvedById_fkey'
+);
+SET @sql3 := IF(@fk3 = 0, 'ALTER TABLE `StockLot` ADD CONSTRAINT `StockLot_approvedById_fkey` FOREIGN KEY (`approvedById`) REFERENCES `User`(`id`) ON DELETE SET NULL ON UPDATE CASCADE', 'SELECT 1');
+PREPARE stmt3 FROM @sql3; EXECUTE stmt3; DEALLOCATE PREPARE stmt3;
+
+SET @fk4 := (
+    SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS
+    WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'StockLot' AND CONSTRAINT_NAME = 'StockLot_originalLotId_fkey'
+);
+SET @sql4 := IF(@fk4 = 0, 'ALTER TABLE `StockLot` ADD CONSTRAINT `StockLot_originalLotId_fkey` FOREIGN KEY (`originalLotId`) REFERENCES `StockLot`(`id`) ON DELETE SET NULL ON UPDATE CASCADE', 'SELECT 1');
+PREPARE stmt4 FROM @sql4; EXECUTE stmt4; DEALLOCATE PREPARE stmt4;
+
+ALTER TABLE `MaterialReturn`
+    ADD COLUMN IF NOT EXISTS `reviewedById` CHAR(36) NULL,
+    ADD COLUMN IF NOT EXISTS `rejectionReason` TEXT NULL,
+    ADD COLUMN IF NOT EXISTS `adminRemarks` TEXT NULL,
+    ADD COLUMN IF NOT EXISTS `totalEstimatedValue` DECIMAL(14, 2) NULL,
+    ADD COLUMN IF NOT EXISTS `totalApprovedValue` DECIMAL(14, 2) NULL;
+
+SET @fk5 := (
+    SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS
+    WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'MaterialReturn' AND CONSTRAINT_NAME = 'MaterialReturn_reviewedById_fkey'
+);
+SET @sql5 := IF(@fk5 = 0, 'ALTER TABLE `MaterialReturn` ADD CONSTRAINT `MaterialReturn_reviewedById_fkey` FOREIGN KEY (`reviewedById`) REFERENCES `User`(`id`) ON DELETE SET NULL ON UPDATE CASCADE', 'SELECT 1');
+PREPARE stmt5 FROM @sql5; EXECUTE stmt5; DEALLOCATE PREPARE stmt5;
+
+ALTER TABLE `MaterialReturnItem`
+    ADD COLUMN IF NOT EXISTS `consumedQuantity` DECIMAL(12, 3) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS `originalUnitCost` DECIMAL(12, 2) NULL,
+    ADD COLUMN IF NOT EXISTS `estimatedReturnValue` DECIMAL(14, 2) NULL,
+    ADD COLUMN IF NOT EXISTS `approvedReturnValue` DECIMAL(14, 2) NULL,
+    ADD COLUMN IF NOT EXISTS `originalLotId` CHAR(36) NULL,
+    ADD COLUMN IF NOT EXISTS `originalIssueTransactionId` CHAR(36) NULL;
+
+-- 9. Reconcile historical InventoryTransaction and StockAllocation event links (no duplicate deductions)
+UPDATE `InventoryTransaction` it
+INNER JOIN `Event` e ON e.`id` = it.`referenceId`
+SET
+    it.`eventId` = it.`referenceId`,
+    it.`issuedQty` = COALESCE(it.`issuedQty`, it.`quantity`)
+WHERE it.`transactionType` = 'STOCK_OUT'
+  AND it.`referenceType` = 'EVENT'
+  AND it.`eventId` IS NULL;
+
+UPDATE `InventoryTransaction` it
+INNER JOIN `MaterialRequest` mr ON mr.`id` = it.`referenceId`
+SET
+    it.`eventId` = mr.`eventId`,
+    it.`issuedQty` = COALESCE(it.`issuedQty`, it.`quantity`)
+WHERE it.`transactionType` = 'STOCK_OUT'
+  AND it.`referenceType` = 'MATERIAL_REQUEST_ISSUE'
+  AND it.`eventId` IS NULL;
+
+UPDATE `InventoryTransaction` it
+INNER JOIN `StockLot` sl ON sl.`id` = it.`stockLotId`
+SET it.`sourceBatchNumber` = sl.`lotNumber`
+WHERE it.`stockLotId` IS NOT NULL
+  AND it.`sourceBatchNumber` IS NULL;
+
+UPDATE `StockAllocation` sa
+INNER JOIN `InventoryTransaction` it ON it.`id` = sa.`transactionId`
+SET sa.`eventId` = it.`eventId`
+WHERE sa.`eventId` IS NULL
+  AND it.`eventId` IS NOT NULL;
 
 SET FOREIGN_KEY_CHECKS = 1;

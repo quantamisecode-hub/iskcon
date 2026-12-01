@@ -39,7 +39,13 @@ export const listMaterialReturnsQuerySchema = z
       ),
     /** "true" → only returns with completedAt set (Completed tab). */
     completed: z.enum(['true', 'false']).optional(),
+    /** "true" → only returns raised by the authenticated user. */
+    mine: z.enum(['true', 'false']).optional(),
     eventId: z.string().uuid().optional(),
+    requesterId: z.string().uuid().optional(),
+    foodItemId: z.string().uuid().optional(),
+    dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     search: z.string().trim().max(200).optional(),
     page: z.coerce.number().int().min(1).default(1),
     pageSize: z.coerce.number().int().min(1).max(100).default(20),
@@ -89,11 +95,38 @@ export const acceptMaterialReturnSchema = z
       .min(1)
       .max(200)
       .optional(),
+    adminRemarks: z.string().trim().max(1000).optional().nullable(),
   })
   .strict();
 
 export const rejectMaterialReturnSchema = z
   .object({
     reason: z.string().trim().min(1, 'Reason is required.').max(1000, 'Reason must be 1000 characters or fewer.'),
+    adminRemarks: z.string().trim().max(1000).optional().nullable(),
+  })
+  .strict();
+
+export const returnReportQuerySchema = z
+  .object({
+    dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    eventId: z.string().uuid().optional(),
+    requesterId: z.string().uuid().optional(),
+    foodItemId: z.string().uuid().optional(),
+    status: z
+      .string()
+      .trim()
+      .max(100)
+      .optional()
+      .refine(
+        (value) =>
+          value === undefined ||
+          value
+            .split(',')
+            .map((part) => part.trim())
+            .filter(Boolean)
+            .every((part) => materialReturnStatusSchema.safeParse(part).success),
+        { message: 'Invalid status filter.' },
+      ),
   })
   .strict();

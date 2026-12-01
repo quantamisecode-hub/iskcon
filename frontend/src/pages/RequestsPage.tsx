@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { fetchMaterialRequests, type MaterialRequest, type MaterialRequestStatus } from '../features/requests/api/requests.api';
 import { fetchEvents } from '../features/events/api/events.api';
 import { useAuth } from '../hooks/useAuth';
+import { hasFrontendPermission } from '../constants/permissions';
 import { Skeleton } from '../components/ui/Skeleton';
 import { PlusIcon } from '../components/ui/icons';
 
@@ -33,7 +34,8 @@ const STATUS_LABEL: Record<MaterialRequestStatus, string> = {
 export function RequestsPage() {
   const { user } = useAuth();
   const isAdmin = user?.role === 'ADMIN';
-  const isExecutor = user?.role === 'EXECUTOR';
+  const canCreateRequest = !isAdmin && hasFrontendPermission(user, 'requests:create');
+  const canApproveRequests = hasFrontendPermission(user, 'requests:update');
   const navigate = useNavigate();
 
   const [search, setSearch] = useState('');
@@ -104,7 +106,7 @@ export function RequestsPage() {
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-ink">Material Requests</h1>
           <p className="mt-1 text-sm text-secondary">Track event material requirements and approvals.</p>
         </div>
-        {isExecutor && (
+        {canCreateRequest && (
           <button
             type="button"
             onClick={() => navigate('/events')}
@@ -118,7 +120,7 @@ export function RequestsPage() {
 
       <p className="rounded-xl bg-background px-4 py-3 text-[11px] leading-relaxed text-muted">
         Requests carry the executor’s requested quantities. Approval authorises the material but never moves stock — inventory changes only when an admin performs the actual Issue/Stock-Out.
-        {isAdmin ? ' As an admin you see requests for events in your scope only.' : ' As an executor you only see the requests you raised.'}
+        {(isAdmin || canApproveRequests) ? ' Showing requests for events within your admin scope.' : ' Showing requests you raised.'}
       </p>
 
       {/* Filters */}

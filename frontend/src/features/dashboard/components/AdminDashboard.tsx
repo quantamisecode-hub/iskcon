@@ -4,6 +4,7 @@ import { StatCard } from './StatCard';
 import { EventList } from './EventList';
 import { formatQuantity, formatShortDate, formatClockIST, formatWeekdayShort, timeAgo } from '../utils';
 import type { AdminDashboardSummary } from '../api/dashboard.api';
+import { formatINR } from '../../inventory/api/inventory.api';
 import {
   AlertTriangleIcon,
   BoxIcon,
@@ -18,7 +19,7 @@ import {
  * Every figure comes from the real /dashboard/summary API (deterministic).
  */
 export function AdminDashboard({ summary }: { summary: AdminDashboardSummary }) {
-  const { kpis, todaysEvents, upcomingEvents, lowStockItems, inventoryHealth, stockMovement7d, frequentlyUsedItems, recentActivity, alerts, pendingRequests, demandTrend, reorderRequired, notEnoughDataFor } = summary;
+  const { kpis, todaysEvents, upcomingEvents, lowStockItems, inventoryHealth, stockMovement7d, frequentlyUsedItems, recentActivity, alerts, pendingRequests, materialReturns, demandTrend, reorderRequired, notEnoughDataFor } = summary;
   const pendingCount = pendingRequests?.pendingCount ?? kpis.pendingRequestCount ?? 0;
   const lowStockTotal = kpis.lowStockCount + kpis.criticalCount + kpis.outOfStockCount;
   const maxMovement = Math.max(1, ...stockMovement7d.flatMap((d) => [d.stockIn, d.stockOut]));
@@ -357,6 +358,88 @@ export function AdminDashboard({ summary }: { summary: AdminDashboardSummary }) 
           <Link to="/inventory" className="mt-3 inline-block text-xs font-bold text-primary hover:underline">View Inventory →</Link>
         </DashboardWidget>
       </div>
+
+      {/* Material Return Requests section */}
+      <DashboardWidget
+        title={`Material Return Requests${materialReturns?.pendingCount ? ` (${materialReturns.pendingCount} pending)` : ''}`}
+        action="Manage Returns"
+        actionTo="/returns"
+      >
+        {!materialReturns || materialReturns.items.length === 0 ? (
+          <WidgetEmpty message="No material return requests." hint="Return requests raised by Event Creators or Executors appear here." />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[760px] text-sm">
+              <thead>
+                <tr className="border-b border-border bg-background text-left text-[10px] font-bold uppercase tracking-[0.16em] text-secondary">
+                  <th className="px-3 py-2.5">Request ID</th>
+                  <th className="px-3 py-2.5">Event Name</th>
+                  <th className="px-3 py-2.5">Event Creator</th>
+                  <th className="px-3 py-2.5">Request Date</th>
+                  <th className="px-3 py-2.5 text-right">Materials</th>
+                  <th className="px-3 py-2.5">Requested Qty</th>
+                  <th className="px-3 py-2.5 text-right">Est. Value</th>
+                  <th className="px-3 py-2.5">Status</th>
+                  <th className="px-3 py-2.5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {materialReturns.items.map((r) => {
+                  const statusLabel =
+                    r.status === 'PENDING_ADMIN_REVIEW'
+                      ? 'Pending'
+                      : r.status === 'ACCEPTED' || r.status === 'COMPLETED'
+                        ? 'Approved'
+                        : r.status === 'PARTIALLY_ACCEPTED'
+                          ? 'Partially Approved'
+                          : r.status === 'REJECTED'
+                            ? 'Rejected'
+                            : r.status;
+                  const badgeClass =
+                    r.status === 'PENDING_ADMIN_REVIEW'
+                      ? 'border-amber-300 bg-amber-100 text-amber-900'
+                      : r.status === 'ACCEPTED' || r.status === 'COMPLETED'
+                        ? 'border-emerald-300 bg-emerald-100 text-emerald-900'
+                        : r.status === 'PARTIALLY_ACCEPTED'
+                          ? 'border-sky-300 bg-sky-100 text-sky-900'
+                          : r.status === 'REJECTED'
+                            ? 'border-red-300 bg-red-100 text-red-900'
+                            : 'border-slate-300 bg-slate-100 text-slate-800';
+                  return (
+                    <tr key={r.id} className="border-b border-border/60 last:border-0 hover:bg-background/60">
+                      <td className="px-3 py-2.5 font-mono text-xs font-semibold text-ink">{r.returnCode}</td>
+                      <td className="px-3 py-2.5">
+                        <p className="font-semibold text-ink">{r.eventName}</p>
+                        <p className="text-[11px] text-muted">{r.eventCode}</p>
+                      </td>
+                      <td className="px-3 py-2.5 text-secondary">{r.requesterName}</td>
+                      <td className="px-3 py-2.5 text-xs tabular-nums text-muted">{formatShortDate(r.requestedAt)}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-secondary">{r.itemCount}</td>
+                      <td className="max-w-[220px] truncate px-3 py-2.5 text-xs text-secondary" title={r.quantitySummary}>{r.quantitySummary}</td>
+                      <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-ink">
+                        {r.totalEstimatedValue !== null ? formatINR(r.totalEstimatedValue) : '—'}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${badgeClass}`}>
+                          {statusLabel}
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                        <Link
+                          to={`/returns/${r.id}`}
+                          className="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-border-strong/70 bg-white px-3 py-1.5 text-xs font-semibold text-ink shadow-xs transition hover:border-primary hover:bg-primary-soft/40 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                        >
+                          Details
+                        </Link>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </DashboardWidget>
 
       {/* Row 6: Deterministic intelligence / alerts (admin only) */}
       <DashboardWidget title="Operational Alerts">

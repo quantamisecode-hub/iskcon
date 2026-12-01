@@ -10,7 +10,8 @@ import {
   updateUserPermissions,
   type ManagedUser,
 } from '../api/users.api';
-import { displayRole } from '../../auth/utils/roleLabel';
+import { RoleBadge } from './RoleBadge';
+import { useAuth } from '../../../hooks/useAuth';
 
 interface UserPermissionsModalProps {
   user: ManagedUser;
@@ -19,6 +20,7 @@ interface UserPermissionsModalProps {
 }
 
 export function UserPermissionsModal({ user, onClose, onSaved }: UserPermissionsModalProps) {
+  const { user: currentUser, refreshUser } = useAuth();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -84,6 +86,9 @@ export function UserPermissionsModal({ user, onClose, onSaved }: UserPermissions
     setError(null);
     try {
       await updateUserPermissions(user.id, Array.from(selected));
+      if (currentUser?.id === user.id) {
+        await refreshUser();
+      }
       setNotice('Permissions updated successfully.');
       setTimeout(() => {
         onSaved();
@@ -107,10 +112,8 @@ export function UserPermissionsModal({ user, onClose, onSaved }: UserPermissions
             <p className="text-xs text-secondary">{user.email}</p>
           </div>
           <div className="flex items-center gap-2">
-            <span className="rounded-full bg-primary-soft/50 px-2.5 py-1 text-[10px] font-bold tracking-wider text-primary-deep">
-              {displayRole(user.role)}
-            </span>
-            <span className="text-xs font-semibold tabular-nums text-secondary">
+            <RoleBadge role={user.role} />
+            <span className="whitespace-nowrap text-xs font-semibold tabular-nums text-secondary">
               {selected.size} / {ALL_PERMISSION_IDS.length} active
             </span>
           </div>

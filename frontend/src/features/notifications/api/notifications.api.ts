@@ -43,8 +43,3 @@ export async function markAllNotificationsRead(): Promise<number> {
   const resp = await apiClient.post<ApiSuccess<{ updated: number }>>(`${API_ENDPOINTS.notifications}/mark-all-read`);
   return resp.data.data.updated;
 }
-
-export async function sendTestNotification(): Promise<NotificationItem> {
-  const resp = await apiClient.post<ApiSuccess<{ notification: NotificationItem }>>(`${API_ENDPOINTS.notifications}/test`);
-  return resp.data.data.notification;
-}

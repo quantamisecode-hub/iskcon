@@ -60,10 +60,14 @@ export const PERMISSION_MODULES: PermissionModule[] = [
     id: 'returns',
     name: 'Material Returns',
     permissions: [
-      { id: 'returns:create', label: 'Create Material Returns', action: 'create' },
-      { id: 'returns:read', label: 'View Material Returns', action: 'read' },
-      { id: 'returns:update', label: 'Edit & Process Returns', action: 'update' },
-      { id: 'returns:delete', label: 'Cancel Material Returns', action: 'delete' },
+      { id: 'returns:view_materials', label: 'View Return Materials', action: 'read' },
+      { id: 'returns:create', label: 'Create Return Request', action: 'create' },
+      { id: 'returns:view_own', label: 'View Own Return History', action: 'read' },
+      { id: 'returns:view_all', label: 'View All Return Requests', action: 'read' },
+      { id: 'returns:approve', label: 'Approve Return Requests', action: 'update' },
+      { id: 'returns:reject', label: 'Reject Return Requests', action: 'update' },
+      { id: 'returns:modify_quantity', label: 'Modify Approved Return Quantities', action: 'update' },
+      { id: 'returns:report', label: 'View Return Reports', action: 'read' },
     ],
   },
   {
@@ -101,20 +105,42 @@ export const ALL_PERMISSION_IDS: string[] = PERMISSION_MODULES.flatMap((m) =>
 );
 
 export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
-  ADMIN: ALL_PERMISSION_IDS,
+  ADMIN: ALL_PERMISSION_IDS.filter((id) => id !== 'returns:create'),
   EXECUTOR: [
     'events:read',
     'requests:create',
     'requests:read',
+    'returns:view_materials',
     'returns:create',
-    'returns:read',
+    'returns:view_own',
     'profile:read',
     'profile:update',
   ],
   EVENT_CREATOR: [
     'events:create',
     'events:read',
+    'returns:view_materials',
+    'returns:create',
+    'returns:view_own',
     'profile:read',
     'profile:update',
   ],
 };
+
+export function hasFrontendPermission(
+  user: { role?: string; permissions?: string[] } | null | undefined,
+  permission: string,
+): boolean {
+  if (!user) return false;
+  const perms = user.permissions ?? [];
+  if (perms.includes('*')) return true;
+  if (user.role === 'ADMIN' && !permission.startsWith('returns:')) return true;
+  return perms.includes(permission);
+}
+
+export function hasAnyFrontendPermission(
+  user: { role?: string; permissions?: string[] } | null | undefined,
+  permissions: readonly string[],
+): boolean {
+  return permissions.some((p) => hasFrontendPermission(user, p));
+}

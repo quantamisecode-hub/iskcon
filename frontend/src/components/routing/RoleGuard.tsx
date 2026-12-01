@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
+import { hasAnyFrontendPermission } from '../../constants/permissions';
 import { PageLoader } from '../common/PageLoader';
 
 /**
@@ -14,7 +15,7 @@ export function RoleGuard({
   children,
 }: {
   allowedRoles?: AuthRole[];
-  requiredPermission?: string;
+  requiredPermission?: string | string[];
   children: ReactNode;
 }) {
   const { user, status } = useAuth();
@@ -25,15 +26,23 @@ export function RoleGuard({
   if (!user) {
     return <Navigate to="/unauthorized" replace />;
   }
-  if (user.role === 'ADMIN') {
+  const reqList = requiredPermission
+    ? Array.isArray(requiredPermission)
+      ? requiredPermission
+      : [requiredPermission]
+    : [];
+  const bypassAdminCheck = user.role === 'ADMIN' && !reqList.some((p) => p.startsWith('returns:'));
+  if (bypassAdminCheck) {
     return <>{children}</>;
   }
+  const hasRequiredPermission = reqList.length > 0 ? hasAnyFrontendPermission(user, reqList) : false;
+
   if (allowedRoles && !allowedRoles.includes(user.role)) {
-    if (!requiredPermission || !(user.permissions ?? []).includes(requiredPermission)) {
+    if (!requiredPermission || !hasRequiredPermission) {
       return <Navigate to="/unauthorized" replace />;
     }
   }
-  if (requiredPermission && !(user.permissions ?? []).includes(requiredPermission)) {
+  if (requiredPermission && !hasRequiredPermission) {
     return <Navigate to="/unauthorized" replace />;
   }
   return <>{children}</>;

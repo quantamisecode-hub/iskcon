@@ -22,6 +22,7 @@ const returnInclude = {
   },
   requester: { select: { id: true, firstName: true, lastName: true, email: true } },
   admin: { select: { id: true, firstName: true, lastName: true, email: true } },
+  reviewer: { select: { id: true, firstName: true, lastName: true, email: true } },
   items: {
     include: {
       foodItem: { select: { id: true, name: true, isActive: true } },
@@ -51,10 +52,16 @@ export function serializeMaterialReturn(r: ReturnWithRelations) {
     requester: r.requester,
     adminId: r.adminId,
     admin: r.admin,
+    reviewedById: r.reviewedById ?? null,
+    reviewer: r.reviewer ?? null,
     status: r.status,
     reason: r.reason ?? null,
     reasonNote: r.reasonNote ?? null,
     notes: r.notes ?? null,
+    rejectionReason: r.rejectionReason ?? null,
+    adminRemarks: r.adminRemarks ?? null,
+    totalEstimatedValue: r.totalEstimatedValue === null ? null : Number(r.totalEstimatedValue),
+    totalApprovedValue: r.totalApprovedValue === null ? null : Number(r.totalApprovedValue),
     requestedAt: r.requestedAt.toISOString(),
     reviewedAt: r.reviewedAt?.toISOString() ?? null,
     completedAt: r.completedAt?.toISOString() ?? null,
@@ -65,6 +72,7 @@ export function serializeMaterialReturn(r: ReturnWithRelations) {
       const acceptedReturnQuantity = decimal(item.acceptedReturnQuantity);
       const rejectedReturnQuantity = decimal(item.rejectedReturnQuantity);
       const issuedQuantity = decimal(item.issuedQuantity);
+      const consumedQuantity = decimal(item.consumedQuantity);
       const previouslyReturnedQuantity = decimal(item.previouslyReturnedQuantity);
       return {
         id: item.id,
@@ -74,10 +82,16 @@ export function serializeMaterialReturn(r: ReturnWithRelations) {
         unitSymbol: item.unit.symbol,
         unitName: item.unit.name,
         issuedQuantity,
+        consumedQuantity,
         previouslyReturnedQuantity,
         requestedReturnQuantity,
         acceptedReturnQuantity,
         rejectedReturnQuantity,
+        originalUnitCost: item.originalUnitCost === null ? null : Number(item.originalUnitCost),
+        estimatedReturnValue: item.estimatedReturnValue === null ? null : Number(item.estimatedReturnValue),
+        approvedReturnValue: item.approvedReturnValue === null ? null : Number(item.approvedReturnValue),
+        originalLotId: item.originalLotId ?? null,
+        originalIssueTransactionId: item.originalIssueTransactionId ?? null,
         /** Snapshot at submit: what was still returnable then. */
         returnableAtSubmit: Math.max(
           0,

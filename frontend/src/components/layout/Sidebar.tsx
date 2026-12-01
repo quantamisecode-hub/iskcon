@@ -2,7 +2,9 @@ import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import { displayRole } from '../../features/auth/utils/roleLabel';
+import { roleHome } from '../../features/auth/utils/roleHome';
 import { NAV_ITEMS } from '../../constants/navItems';
+import { hasAnyFrontendPermission } from '../../constants/permissions';
 import {
   BoxIcon,
   CalendarIcon,
@@ -97,7 +99,13 @@ export function Sidebar({
     });
   };
 
-  const items = NAV_ITEMS.filter((item) => user && item.roles.includes(user.role));
+  const items = NAV_ITEMS.filter((item) => {
+    if (!user) return false;
+    if (item.permissions && item.permissions.length > 0) {
+      return hasAnyFrontendPermission(user, item.permissions);
+    }
+    return item.roles.includes(user.role);
+  });
 
   // Close the mobile drawer on navigation + lock body scroll while open.
   useEffect(() => {
@@ -143,7 +151,10 @@ export function Sidebar({
         const Icon = ICONS[item.to] ?? GridIcon;
 
         // Expandable group (Inventory) — hidden in the icon rail; rail keeps the plain link.
-        if (item.children?.length && !isCollapsed) {
+        const visibleChildren = item.children?.filter(
+          (child) => !child.permissions || hasAnyFrontendPermission(user, child.permissions),
+        );
+        if (visibleChildren?.length && !isCollapsed) {
           const parentActive = isInventoryRoute;
           return (
             <div key={item.to}>
@@ -186,7 +197,7 @@ export function Sidebar({
               >
                 <div className="overflow-hidden">
                   <div className="ml-6 mt-1 space-y-1 border-l border-white/15 py-1 pl-3">
-                    {item.children.map((child) => {
+                    {visibleChildren.map((child) => {
                       const ChildIcon = CHILD_ICONS[child.to] ?? FileTextIcon;
                       const childActive = child.to.includes('?')
                         ? currentPath === child.to
@@ -226,10 +237,13 @@ export function Sidebar({
     </nav>
   );
 
+  const logoTarget = roleHome(user?.role);
+
   const brandRow = (isCollapsed: boolean, onClickClose?: () => void) => (
     <div className={`flex items-center gap-3 border-b border-white/10 px-4 py-4 ${isCollapsed ? 'justify-center px-2' : ''}`}>
       <Link
-        to="/dashboard"
+        to={logoTarget}
+        onClick={onClickClose}
         aria-label="ISKCON Rohini — go to Dashboard"
         className={`flex items-center gap-3 rounded-2xl transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 ${
           isCollapsed ? '' : 'min-w-0'

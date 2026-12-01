@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { createFoodItem, fetchFoodItemsList, updateFoodItem, type FoodItemRow } from '../features/inventory/api/inventory.api';
 import { fetchCategories, type CategoryRow, fetchUnitsList, type UnitRow } from '../features/inventory/api/inventory.api';
+import { useAuth } from '../hooks/useAuth';
+import { hasFrontendPermission } from '../constants/permissions';
 import { Modal } from '../components/ui/Modal';
 import { Skeleton } from '../components/ui/Skeleton';
 import {
@@ -22,6 +24,9 @@ import { FieldLabel } from '../components/ui/FieldLabel';
 const PAGE_SIZE = 15;
 
 export function FoodItemsPage() {
+  const { user } = useAuth();
+  const canCreate = hasFrontendPermission(user, 'inventory:create');
+  const canUpdate = hasFrontendPermission(user, 'inventory:update');
   const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState('');
   const [categoryId, setCategoryId] = useState('');
@@ -105,7 +110,9 @@ export function FoodItemsPage() {
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-ink">Food Item Master</h1>
           <p className="mt-1 text-sm text-secondary">Master catalogue used across events, planning and stock control.</p>
         </div>
-        <button type="button" onClick={() => setShowCreate(true)} className="flex items-center gap-2 rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground shadow-lift transition hover:bg-primary-dark"><PlusIcon className="h-4 w-4" />New Food Item</button>
+        {canCreate && (
+          <button type="button" onClick={() => setShowCreate(true)} className="flex items-center gap-2 rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground shadow-lift transition hover:bg-primary-dark"><PlusIcon className="h-4 w-4" />New Food Item</button>
+        )}
       </div>
 
       {notice && <div role="status" className="rounded-xl border border-[#1e7a3c]/25 bg-[#e9f7ee] px-4 py-3 text-sm font-medium text-[#145c2c]">{notice}</div>}
@@ -161,15 +168,19 @@ export function FoodItemsPage() {
                     <td className="px-4 py-3 text-right">
                       <div className="flex items-center justify-end gap-2">
                         <Link to={`/inventory/food-items/${item.id}`} className="inline-flex items-center gap-1.5 rounded-lg border border-border-strong/60 px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-primary hover:text-primary">View</Link>
-                        <button type="button" onClick={() => setEditing(item)} className="inline-flex items-center gap-1.5 rounded-lg border border-border-strong/60 px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-primary hover:text-primary"><PencilIcon className="h-3.5 w-3.5" />Edit</button>
-                        <button
-                          type="button"
-                          disabled={togglingId === item.id}
-                          onClick={() => void toggleActive(item)}
-                          className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-60 ${item.isActive ? 'border-danger/40 text-danger hover:bg-danger-soft' : 'border-emerald-300 text-emerald-800 hover:bg-emerald-50'}`}
-                        >
-                          {togglingId === item.id ? '…' : item.isActive ? 'Deactivate' : 'Activate'}
-                        </button>
+                        {canUpdate && (
+                          <>
+                            <button type="button" onClick={() => setEditing(item)} className="inline-flex items-center gap-1.5 rounded-lg border border-border-strong/60 px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-primary hover:text-primary"><PencilIcon className="h-3.5 w-3.5" />Edit</button>
+                            <button
+                              type="button"
+                              disabled={togglingId === item.id}
+                              onClick={() => void toggleActive(item)}
+                              className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-60 ${item.isActive ? 'border-danger/40 text-danger hover:bg-danger-soft' : 'border-emerald-300 text-emerald-800 hover:bg-emerald-50'}`}
+                            >
+                              {togglingId === item.id ? '…' : item.isActive ? 'Deactivate' : 'Activate'}
+                            </button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>

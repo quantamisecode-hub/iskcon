@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../../hooks/useAuth';
+import { hasFrontendPermission } from '../../../constants/permissions';
 import { EventStatusBadge } from '../../events/components/EventStatusBadge';
 import type { DashboardEvent } from '../api/dashboard.api';
 import { formatShortDate } from '../utils';
@@ -15,7 +16,7 @@ export function EventList({
   emptyHint?: string;
 }) {
   const { user } = useAuth();
-  const canCreate = user?.role !== 'EXECUTOR';
+  const canCreate = hasFrontendPermission(user, 'events:create');
 
   if (events.length === 0) {
     return (

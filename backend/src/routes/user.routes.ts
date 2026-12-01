@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { userController } from '../controllers/user.controller.js';
-import { authenticate, requireRole } from '../middleware/auth.middleware.js';
+import { authenticate } from '../middleware/auth.middleware.js';
+import { requirePermission, requireRoleOrPermission } from '../middleware/permission.middleware.js';
 import { validateBody, validateParams, validateQuery } from '../middleware/validation.middleware.js';
 import { ROLES } from '../constants/roles.js';
 import {
@@ -15,20 +16,24 @@ import {
 
 /**
  * USER MANAGEMENT ROUTES (/api/v1/users).
- * EVERY route requires: valid session + ADMIN role (server-side).
+ * Enforces `users:read`, `users:create`, `users:update`, `users:delete` (with ADMIN retaining full access).
  */
 export const userRouter = Router();
 
-const adminOnly = [authenticate, requireRole(ROLES.ADMIN)];
+const canReadUsers = [
+  authenticate,
+  requireRoleOrPermission([ROLES.ADMIN], ['users:read', 'users:create', 'users:update', 'users:delete', 'events:create', 'events:update']),
+];
+const canCreateUser = [authenticate, requirePermission('users:create')];
+const canUpdateUser = [authenticate, requirePermission('users:update')];
+const canDeleteUser = [authenticate, requirePermission('users:delete')];
 
-userRouter.use(...adminOnly);
-
-userRouter.get('/', validateQuery(listUsersQuerySchema), userController.list);
-userRouter.post('/', validateBody(createUserSchema), userController.create);
-userRouter.get('/:id', validateParams(idParamsSchema), userController.getById);
-userRouter.patch('/:id', validateParams(idParamsSchema), validateBody(updateUserSchema), userController.update);
-userRouter.patch('/:id/status', validateParams(idParamsSchema), validateBody(updateUserStatusSchema), userController.updateStatus);
-userRouter.get('/:id/permissions', validateParams(idParamsSchema), userController.getPermissions);
-userRouter.put('/:id/permissions', validateParams(idParamsSchema), validateBody(updatePermissionsSchema), userController.updatePermissions);
-userRouter.post('/:id/reset-password', validateParams(idParamsSchema), validateBody(resetPasswordSchema), userController.resetPassword);
-userRouter.delete('/:id', validateParams(idParamsSchema), userController.deleteUser);
+userRouter.get('/', canReadUsers, validateQuery(listUsersQuerySchema), userController.list);
+userRouter.post('/', canCreateUser, validateBody(createUserSchema), userController.create);
+userRouter.get('/:id', canReadUsers, validateParams(idParamsSchema), userController.getById);
+userRouter.patch('/:id', canUpdateUser, validateParams(idParamsSchema), validateBody(updateUserSchema), userController.update);
+userRouter.patch('/:id/status', canUpdateUser, validateParams(idParamsSchema), validateBody(updateUserStatusSchema), userController.updateStatus);
+userRouter.get('/:id/permissions', canReadUsers, validateParams(idParamsSchema), userController.getPermissions);
+userRouter.put('/:id/permissions', canUpdateUser, validateParams(idParamsSchema), validateBody(updatePermissionsSchema), userController.updatePermissions);
+userRouter.post('/:id/reset-password', canUpdateUser, validateParams(idParamsSchema), validateBody(resetPasswordSchema), userController.resetPassword);
+userRouter.delete('/:id', canDeleteUser, validateParams(idParamsSchema), userController.deleteUser);

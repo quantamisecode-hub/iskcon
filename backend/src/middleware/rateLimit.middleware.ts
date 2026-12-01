@@ -40,13 +40,13 @@ const standardOptions = {
 
 export const globalLimiter = rateLimit({
   windowMs: env.RATE_LIMIT_WINDOW_MS,
-  limit: env.RATE_LIMIT_MAX,
+  limit: env.NODE_ENV === 'development' ? Math.max(env.RATE_LIMIT_MAX, 5000) : env.RATE_LIMIT_MAX,
   ...standardOptions,
 });
 
 export const authLimiter = rateLimit({
   windowMs: env.RATE_LIMIT_WINDOW_MS,
-  limit: env.AUTH_RATE_LIMIT_MAX,
+  limit: env.NODE_ENV === 'development' ? Math.max(env.AUTH_RATE_LIMIT_MAX, 100) : env.AUTH_RATE_LIMIT_MAX,
   // Stricter limiter used only on authentication routes.
   ...standardOptions,
 });

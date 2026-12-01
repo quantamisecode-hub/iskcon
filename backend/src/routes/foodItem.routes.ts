@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { foodItemService } from '../services/foodItem.service.js';
-import { authenticate, requireRole, getAuthenticatedUser } from '../middleware/auth.middleware.js';
+import { authenticate, getAuthenticatedUser } from '../middleware/auth.middleware.js';
+import { requirePermission, requireRoleOrPermission } from '../middleware/permission.middleware.js';
 import { ROLES } from '../constants/roles.js';
 import { sendRouteError } from '../middleware/routeError.js';
 import { vendorRepository } from '../repositories/vendor.repository.js';
@@ -8,12 +9,22 @@ import { ApiError } from '../middleware/error.middleware.js';
 import { ERROR_CODES } from '../constants/errorCodes.js';
 import { validateBody } from '../middleware/validation.middleware.js';
 import { stockInSchema, type StockInInput } from '../validators/inventory.validator.js';
+import { prisma } from '../config/database.js';
 
 const foodItemRouter = Router();
 
-const adminOnly = [authenticate, requireRole(ROLES.ADMIN)];
-// Any authenticated role may READ the master (dropdowns, planning screens).
-const anyRole = [authenticate];
+const canCreateFoodItem = [authenticate, requirePermission('inventory:create')];
+const canUpdateFoodItem = [authenticate, requirePermission('inventory:update')];
+const canDeleteFoodItem = [authenticate, requirePermission('inventory:delete')];
+const canAdjustFoodItem = [authenticate, requireRoleOrPermission([ROLES.ADMIN], ['inventory:update', 'inventory:delete'])];
+// ADMIN, EXECUTOR, or users granted dish/inventory/event-planning permissions may READ food items for dropdowns.
+const anyRole = [
+  authenticate,
+  requireRoleOrPermission(
+    [ROLES.ADMIN, ROLES.EXECUTOR],
+    ['inventory:read', 'inventory:create', 'inventory:update', 'inventory:delete', 'dishes:read', 'dishes:create', 'dishes:update', 'dishes:delete', 'events:update', 'events:create'],
+  ),
+];
 
 const badRequest = (res: Response, message: string): void => {
   res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message } });
@@ -46,7 +57,7 @@ foodItemRouter.get('/', anyRole, async (req: Request, res: Response) => {
   }
 });
 
-foodItemRouter.post('/', adminOnly, async (req: Request, res: Response) => {
+foodItemRouter.post('/', canCreateFoodItem, async (req: Request, res: Response) => {
   try {
     const { name, description, categoryName, unitSymbol, minimumStock, reorderLevel, isActive } = req.body as {
       name: string;
@@ -114,7 +125,7 @@ foodItemRouter.get('/:id/detail', anyRole, async (req: Request, res: Response) =
   }
 });
 
-foodItemRouter.patch('/:id', adminOnly, async (req: Request, res: Response) => {
+foodItemRouter.patch('/:id', canUpdateFoodItem, async (req: Request, res: Response) => {
   try {
     const id = String(req.params.id ?? '').trim();
     const { name, description, categoryName, unitSymbol, minimumStock, reorderLevel, isActive } = req.body as {
@@ -150,7 +161,7 @@ foodItemRouter.patch('/:id', adminOnly, async (req: Request, res: Response) => {
   }
 });
 
-foodItemRouter.delete('/:id', adminOnly, async (req: Request, res: Response) => {
+foodItemRouter.delete('/:id', canDeleteFoodItem, async (req: Request, res: Response) => {
   try {
     const id = String(req.params.id ?? '').trim();
     const actor = getAuthenticatedUser(req);
@@ -162,7 +173,7 @@ foodItemRouter.delete('/:id', adminOnly, async (req: Request, res: Response) => 
 });
 
 // Stock In
-foodItemRouter.post('/:id/stock-in', adminOnly, validateBody(stockInSchema), async (req: Request, res: Response) => {
+foodItemRouter.post('/:id/stock-in', canCreateFoodItem, validateBody(stockInSchema), async (req: Request, res: Response) => {
   try {
     // Strict Zod validation runs before this handler: stockType is mandatory,
     // unknown fields (including totalCost) are rejected, never trusted.
@@ -203,7 +214,7 @@ foodItemRouter.post('/:id/stock-in', adminOnly, validateBody(stockInSchema), asy
   }
 });
 
-foodItemRouter.post('/:id/stock-out', adminOnly, async (req: Request, res: Response) => {
+foodItemRouter.post('/:id/stock-out', canDeleteFoodItem, async (req: Request, res: Response) => {
   try {
     const { quantity, reason, referenceType, referenceId } = req.body as {
       quantity?: unknown;
@@ -216,8 +227,18 @@ foodItemRouter.post('/:id/stock-out', adminOnly, async (req: Request, res: Respo
     if (typeof reason !== 'string' || !reason.trim()) { return badRequest(res, 'A reason is required for Stock Out.'); }
     const refType = referenceType === undefined || referenceType === null ? null : String(referenceType).trim().toUpperCase();
     if (refType && refType !== 'EVENT') { return badRequest(res, 'Invalid reference type.'); }
-    const refId = referenceId === undefined || referenceId === null ? null : String(referenceId).trim();
+    const refId = referenceType === undefined || referenceId === null || referenceId === undefined ? null : String(referenceId).trim() || null;
     if (refId && !refType) { return badRequest(res, 'A reference requires a type.'); }
+    if (refType === 'EVENT') {
+      if (!refId) { return badRequest(res, 'Event ID is required when linking Stock Out to an event.'); }
+      const event = await prisma.event.findUnique({ where: { id: refId }, select: { id: true, status: true } });
+      if (!event) {
+        throw new ApiError({ statusCode: 404, code: ERROR_CODES.NOT_FOUND, message: 'Event not found.' });
+      }
+      if (event.status === 'CANCELLED') {
+        throw new ApiError({ statusCode: 409, code: ERROR_CODES.CONFLICT, message: 'Cannot issue stock to a cancelled event.' });
+      }
+    }
     const actor = getAuthenticatedUser(req).id;
     const idempotencyKey = req.headers['idempotency-key'] as string | undefined;
     const result = await foodItemService.removeStock(
@@ -225,7 +246,12 @@ foodItemRouter.post('/:id/stock-out', adminOnly, async (req: Request, res: Respo
       qty,
       actor,
       { ipAddress: req.ip, userAgent: req.headers['user-agent'] },
-      { referenceType: refType, referenceId: refId, remarks: reason.trim() },
+      {
+        referenceType: refType,
+        referenceId: refId,
+        eventId: refType === 'EVENT' ? refId : null,
+        remarks: reason.trim(),
+      },
       idempotencyKey,
     );
     res.status(200).json({ success: true, data: result });
@@ -235,7 +261,7 @@ foodItemRouter.post('/:id/stock-out', adminOnly, async (req: Request, res: Respo
 });
 
 // Adjustment
-foodItemRouter.post('/:id/adjustment', adminOnly, async (req: Request, res: Response) => {
+foodItemRouter.post('/:id/adjustment', canAdjustFoodItem, async (req: Request, res: Response) => {
   try {
     const { quantity, reason } = req.body as { quantity: number; reason: string };
     if (!Number.isFinite(quantity) || quantity <= 0) { return badRequest(res, 'Quantity must be a positive number.'); }

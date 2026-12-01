@@ -78,7 +78,9 @@ export const serializeVendor = (vendor: Vendor): VendorRow => ({
 
 export const vendorService = {
   async list(actor: VendorActor, filters: VendorListFilters): Promise<{ vendors: VendorRow[]; total: number; page: number; pageSize: number }> {
-    requireVendorAdmin(actor);
+    if (!actor || (actor.role !== 'ADMIN' && !(actor.permissions ?? []).some((p) => ['*', 'vendors:read', 'vendors:create', 'vendors:update', 'vendors:delete', 'inventory:create', 'inventory:update'].includes(p)))) {
+      requireVendorAdmin(actor, 'vendors:read');
+    }
     const where = {
       ...(filters.isActive !== undefined ? { isActive: filters.isActive } : {}),
       // MySQL string columns are case-insensitive by default (utf8mb4_unicode_ci),
@@ -107,7 +109,7 @@ export const vendorService = {
   },
 
   async create(actor: VendorActor, input: VendorInput, context: { ipAddress?: string; userAgent?: string }): Promise<VendorRow> {
-    requireVendorAdmin(actor);
+    requireVendorAdmin(actor, 'vendors:create');
     const existing = await vendorRepository.findByName(input.name);
     if (existing) {
       throw new ApiError({ statusCode: 409, code: ERROR_CODES.CONFLICT, message: 'A vendor with this name already exists.' });
@@ -138,7 +140,7 @@ export const vendorService = {
   },
 
   async update(id: string, actor: VendorActor, input: Partial<VendorInput>, context: { ipAddress?: string; userAgent?: string }): Promise<VendorRow> {
-    requireVendorAdmin(actor);
+    requireVendorAdmin(actor, 'vendors:update');
     const vendor = await vendorRepository.findById(id);
     if (!vendor) {
       throw new ApiError({ statusCode: 404, code: ERROR_CODES.NOT_FOUND, message: 'Vendor not found.' });
@@ -198,7 +200,7 @@ export const vendorService = {
   },
 
   async activate(actor: VendorActor, id: string, context: { ipAddress?: string; userAgent?: string }): Promise<VendorRow> {
-    requireVendorAdmin(actor);
+    requireVendorAdmin(actor, 'vendors:update');
     const vendor = await vendorRepository.findById(id);
     if (!vendor) {
       throw new ApiError({ statusCode: 404, code: ERROR_CODES.NOT_FOUND, message: 'Vendor not found.' });
@@ -218,7 +220,7 @@ export const vendorService = {
   },
 
   async deactivate(actor: VendorActor, id: string, context: { ipAddress?: string; userAgent?: string }): Promise<VendorRow> {
-    requireVendorAdmin(actor);
+    requireVendorAdmin(actor, 'vendors:update');
     const vendor = await vendorRepository.findById(id);
     if (!vendor) {
       throw new ApiError({ statusCode: 404, code: ERROR_CODES.NOT_FOUND, message: 'Vendor not found.' });
@@ -253,7 +255,7 @@ export const vendorService = {
    * A snapshot of the deleted row is kept in the append-only audit log.
    */
   async delete(id: string, actor: VendorActor, context: { ipAddress?: string; userAgent?: string }): Promise<void> {
-    requireVendorAdmin(actor);
+    requireVendorAdmin(actor, 'vendors:delete');
     const vendor = await vendorRepository.findById(id);
     if (!vendor) {
       throw new ApiError({ statusCode: 404, code: ERROR_CODES.NOT_FOUND, message: 'Vendor not found.' });

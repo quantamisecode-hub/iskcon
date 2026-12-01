@@ -13,6 +13,7 @@ import {
   type RequestTimelineEntry,
 } from '../features/requests/api/requests.api';
 import { useAuth } from '../hooks/useAuth';
+import { hasFrontendPermission } from '../constants/permissions';
 import { fetchFifoPreview, formatINR, type FifoPreview } from '../features/inventory/api/inventory.api';
 import { Modal } from '../components/ui/Modal';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -165,15 +166,23 @@ export function RequestDetailPage() {
   }
 
   const isRequester = request.requestedById === user?.id;
-  // Only an Executor raises requests; an Admin only reviews, decides and issues.
-  const canSubmit = user?.role === 'EXECUTOR' && request.status === 'DRAFT' && isRequester;
-  const canCancel = (request.status === 'DRAFT' || request.status === 'PENDING_APPROVAL') && (isRequester || (isAdmin && request.adminId === user?.id && request.status === 'PENDING_APPROVAL'));
-  // Separation of duties: an admin can never approve/reject their own request.
-  const canAct = isAdmin && request.status === 'PENDING_APPROVAL' && request.adminId === user?.id && !isRequester;
-  // Stock issue: ADMIN only, in scope, on approved / partially issued requests.
+  const canCreateOrSubmit = !isAdmin && hasFrontendPermission(user, 'requests:create');
+  const canApproveRequests = hasFrontendPermission(user, 'requests:update');
+  const canDeleteRequests = hasFrontendPermission(user, 'requests:delete');
+  const canIssueRequests = isAdmin || hasFrontendPermission(user, 'requests:update') || hasFrontendPermission(user, 'inventory:delete');
+  const canSubmit = canCreateOrSubmit && request.status === 'DRAFT' && isRequester;
+  const canCancel =
+    (request.status === 'DRAFT' || request.status === 'PENDING_APPROVAL') &&
+    (isRequester || (canDeleteRequests && (!isAdmin || request.adminId === user?.id) && request.status === 'PENDING_APPROVAL'));
+  // Separation of duties: the requester can never approve/reject their own request.
+  const canAct =
+    canApproveRequests &&
+    request.status === 'PENDING_APPROVAL' &&
+    (!isAdmin || request.adminId === user?.id) &&
+    !isRequester;
   const canIssue =
-    isAdmin &&
-    request.adminId === user?.id &&
+    canIssueRequests &&
+    (!isAdmin || request.adminId === user?.id) &&
     !isRequester &&
     (request.status === 'APPROVED' || request.status === 'PARTIALLY_ISSUED') &&
     request.items.some((item) => item.pendingQuantity > 0);
@@ -380,7 +389,7 @@ export function RequestDetailPage() {
         <IssueModal
           items={issuableItems}
           quantities={issueQuantities}
-          isAdmin={isAdmin}
+          isAdmin={isAdmin || hasFrontendPermission(user, 'inventory:read')}
           onChange={(itemId, value) => setIssueQuantities((prev) => ({ ...prev, [itemId]: value }))}
           isBusy={isBusy}
           onCancel={() => setShowIssue(false)}

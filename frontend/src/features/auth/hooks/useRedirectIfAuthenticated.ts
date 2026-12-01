@@ -6,12 +6,12 @@ import { useAuth } from '../../../hooks/useAuth';
  * Redirects already-authenticated users away from /login to the dashboard.
  */
 export function useRedirectIfAuthenticated() {
-  const { isAuthenticated, status, user } = useAuth();
+  const { isAuthenticated, status } = useAuth();
   const navigate = useNavigate();
 
   useEffect(() => {
     if (status === 'ready' && isAuthenticated) {
-      navigate(user?.role === 'EVENT_CREATOR' ? '/events' : '/dashboard', { replace: true });
+      navigate('/dashboard', { replace: true });
     }
-  }, [isAuthenticated, status, navigate, user?.role]);
+  }, [isAuthenticated, status, navigate]);
 }

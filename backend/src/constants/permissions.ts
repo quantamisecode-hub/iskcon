@@ -60,10 +60,14 @@ export const PERMISSION_MODULES: PermissionModule[] = [
     id: 'returns',
     name: 'Material Returns',
     permissions: [
-      { id: 'returns:create', label: 'Create Material Returns', action: 'create' },
-      { id: 'returns:read', label: 'View Material Returns', action: 'read' },
-      { id: 'returns:update', label: 'Edit & Process Returns', action: 'update' },
-      { id: 'returns:delete', label: 'Cancel Material Returns', action: 'delete' },
+      { id: 'returns:view_materials', label: 'View Return Materials', action: 'read' },
+      { id: 'returns:create', label: 'Create Return Request', action: 'create' },
+      { id: 'returns:view_own', label: 'View Own Return History', action: 'read' },
+      { id: 'returns:view_all', label: 'View All Return Requests', action: 'read' },
+      { id: 'returns:approve', label: 'Approve Return Requests', action: 'update' },
+      { id: 'returns:reject', label: 'Reject Return Requests', action: 'update' },
+      { id: 'returns:modify_quantity', label: 'Modify Approved Return Quantities', action: 'update' },
+      { id: 'returns:report', label: 'View Return Reports', action: 'read' },
     ],
   },
   {
@@ -103,38 +107,50 @@ export const ALL_PERMISSION_IDS: string[] = PERMISSION_MODULES.flatMap((m) =>
 
 /** Default fallback permissions if no custom database permissions have been set */
 export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
-  ADMIN: ALL_PERMISSION_IDS,
+  ADMIN: ALL_PERMISSION_IDS.filter((id) => id !== 'returns:create'),
   EXECUTOR: [
     'events:read',
     'requests:create',
     'requests:read',
+    'returns:view_materials',
     'returns:create',
-    'returns:read',
+    'returns:view_own',
     'profile:read',
     'profile:update',
   ],
   EVENT_CREATOR: [
     'events:create',
     'events:read',
+    'returns:view_materials',
+    'returns:create',
+    'returns:view_own',
     'profile:read',
     'profile:update',
   ],
 };
 
 /**
+ * Sentinel stored when an Admin explicitly clears all permissions for a user.
+ * Keeps "explicitly empty" distinct from "never customized (use role defaults)" without a schema change.
+ */
+export const EMPTY_PERMISSIONS_SENTINEL = '__NONE__';
+
+/**
  * Resolves effective permissions for a user.
- * If custom assignedPermissions exist (even empty array), they are used.
- * Otherwise, fall back to default permissions for the role.
+ * - If custom `UserPermission` rows exist in the DB:
+ *   - `[EMPTY_PERMISSIONS_SENTINEL]` resolves to `[]` (all permissions revoked).
+ *   - Otherwise returns the saved permissions (stripping any sentinel).
+ * - Otherwise, falls back to default permissions for the role.
  */
 export function resolveEffectivePermissions(
   role: string,
   assignedPermissions?: string[] | null,
 ): string[] {
-  if (role === 'ADMIN') {
-    return ALL_PERMISSION_IDS;
-  }
   if (Array.isArray(assignedPermissions) && assignedPermissions.length > 0) {
-    return assignedPermissions;
+    return assignedPermissions.filter((p) => p !== EMPTY_PERMISSIONS_SENTINEL);
+  }
+  if (role === 'ADMIN') {
+    return DEFAULT_ROLE_PERMISSIONS.ADMIN ?? [];
   }
   return DEFAULT_ROLE_PERMISSIONS[role] ?? [];
 }

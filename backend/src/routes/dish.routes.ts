@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { dishController } from '../controllers/dish.controller.js';
-import { authenticate, requireRole } from '../middleware/auth.middleware.js';
+import { authenticate } from '../middleware/auth.middleware.js';
+import { requirePermission, requireRoleOrPermission } from '../middleware/permission.middleware.js';
 import { validateBody, validateParams, validateQuery } from '../middleware/validation.middleware.js';
 import { ROLES } from '../constants/roles.js';
 import {
@@ -16,23 +17,42 @@ import {
 
 /**
  * DISH MASTER + DISH MATERIAL ROUTES (/api/v1/dishes).
- *  - Reads: any authenticated role (executors see only ACTIVE dishes).
- *  - Mutations (Dish Master / Dish Material Master): ADMIN only.
+ *  - Reads: ADMIN, EXECUTOR, or users granted dish/event-planning permissions.
+ *  - Mutations: ADMIN or users explicitly granted the matching dishes:* permission.
  */
 export const dishRouter = Router();
 
-const anyRole = [authenticate];
-const adminOnly = [authenticate, requireRole(ROLES.ADMIN)];
+const canReadDishes = [
+  authenticate,
+  requireRoleOrPermission(
+    [ROLES.ADMIN, ROLES.EXECUTOR],
+    ['dishes:read', 'dishes:create', 'dishes:update', 'dishes:delete', 'events:update'],
+  ),
+];
+const canCreateDish = [authenticate, requirePermission('dishes:create')];
+const canUpdateDish = [authenticate, requirePermission('dishes:update')];
+const canToggleDishStatus = [
+  authenticate,
+  requireRoleOrPermission([ROLES.ADMIN], ['dishes:update', 'dishes:delete']),
+];
+const canMutateDishMaterials = [
+  authenticate,
+  requireRoleOrPermission([ROLES.ADMIN], ['dishes:create', 'dishes:update']),
+];
+const canRemoveDishMaterials = [
+  authenticate,
+  requireRoleOrPermission([ROLES.ADMIN], ['dishes:create', 'dishes:update', 'dishes:delete']),
+];
 
-dishRouter.get('/', anyRole, validateQuery(listDishesQuerySchema), dishController.list);
-dishRouter.get('/:id', anyRole, validateParams(dishIdParamsSchema), dishController.getById);
+dishRouter.get('/', canReadDishes, validateQuery(listDishesQuerySchema), dishController.list);
+dishRouter.get('/:id', canReadDishes, validateParams(dishIdParamsSchema), dishController.getById);
 
-dishRouter.post('/', adminOnly, validateBody(createDishSchema), dishController.create);
-dishRouter.patch('/:id', adminOnly, validateParams(dishIdParamsSchema), validateBody(updateDishSchema), dishController.update);
-dishRouter.patch('/:id/status', adminOnly, validateParams(dishIdParamsSchema), validateBody(dishStatusSchema), dishController.setStatus);
+dishRouter.post('/', canCreateDish, validateBody(createDishSchema), dishController.create);
+dishRouter.patch('/:id', canUpdateDish, validateParams(dishIdParamsSchema), validateBody(updateDishSchema), dishController.update);
+dishRouter.patch('/:id/status', canToggleDishStatus, validateParams(dishIdParamsSchema), validateBody(dishStatusSchema), dishController.setStatus);
 
-// --- Dish materials (recipe template mapping): ADMIN only ---
-dishRouter.get('/:id/materials', adminOnly, validateParams(dishIdParamsSchema), dishController.listMaterials);
-dishRouter.post('/:id/materials', adminOnly, validateParams(dishIdParamsSchema), validateBody(createDishMaterialSchema), dishController.addMaterial);
-dishRouter.patch('/:id/materials/:materialId', adminOnly, validateParams(dishMaterialParamsSchema), validateBody(updateDishMaterialSchema), dishController.updateMaterial);
-dishRouter.delete('/:id/materials/:materialId', adminOnly, validateParams(dishMaterialParamsSchema), dishController.removeMaterial);
+// --- Dish materials (recipe template mapping) ---
+dishRouter.get('/:id/materials', canReadDishes, validateParams(dishIdParamsSchema), dishController.listMaterials);
+dishRouter.post('/:id/materials', canMutateDishMaterials, validateParams(dishIdParamsSchema), validateBody(createDishMaterialSchema), dishController.addMaterial);
+dishRouter.patch('/:id/materials/:materialId', canMutateDishMaterials, validateParams(dishMaterialParamsSchema), validateBody(updateDishMaterialSchema), dishController.updateMaterial);
+dishRouter.delete('/:id/materials/:materialId', canRemoveDishMaterials, validateParams(dishMaterialParamsSchema), dishController.removeMaterial);

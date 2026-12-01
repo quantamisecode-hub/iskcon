@@ -8,20 +8,28 @@ import { AUDIT_ACTIONS } from '../constants/auditActions.js';
 import { ApiError } from '../middleware/error.middleware.js';
 import { ERROR_CODES } from '../constants/errorCodes.js';
 import type { Actor } from './event.service.js';
+import type { AuthenticatedUser } from '../utils/safeUser.js';
+
+function canManageDishMaster(user: Actor | AuthenticatedUser): boolean {
+  if (user.role === 'ADMIN') return true;
+  const perms = (user as AuthenticatedUser).permissions ?? [];
+  return ['dishes:create', 'dishes:update', 'dishes:delete'].some((p) => perms.includes(p));
+}
 
 /**
  * DISH SERVICE (Phase 4)
- *  - ADMIN: full Dish Master management + DishMaterial template management.
+ *  - ADMIN (or users with dishes:create/update/delete): full Dish Master + DishMaterial management.
  *  - EXECUTOR: read-only access to ACTIVE dishes (for event planning).
  *  - Inactive dishes stay valid for historical EventMaterial records.
  */
 export const dishService = {
-  async list(user: Actor, query: { search?: string; isActive?: boolean; page: number; pageSize: number }) {
+  async list(user: Actor | AuthenticatedUser, query: { search?: string; isActive?: boolean; page: number; pageSize: number }) {
+    const canManage = canManageDishMaster(user);
     const where: Prisma.DishWhereInput = {
       ...(query.isActive !== undefined ? { isActive: query.isActive } : {}),
       ...(query.search ? { name: { contains: query.search } } : {}),
-      // Executors only ever see active dishes.
-      ...(user.role !== 'ADMIN' ? { isActive: true } : {}),
+      // Users without dish master write permissions only see active dishes.
+      ...(!canManage ? { isActive: true } : {}),
     };
 
     const [dishes, total] = await Promise.all([
@@ -32,13 +40,13 @@ export const dishService = {
     return { dishes, total, page: query.page, pageSize: query.pageSize };
   },
 
-  async getById(user: Actor, id: string) {
+  async getById(user: Actor | AuthenticatedUser, id: string) {
     const dish = await dishRepository.findById(id);
     if (!dish) {
       throw new ApiError({ statusCode: 404, code: ERROR_CODES.NOT_FOUND, message: 'Dish not found.' });
     }
-    if (user.role !== 'ADMIN' && !dish.isActive) {
-      // Executors must not reach inactive dishes, even by direct id.
+    if (!canManageDishMaster(user) && !dish.isActive) {
+      // Users without dish master write permissions must not reach inactive dishes.
       throw new ApiError({ statusCode: 404, code: ERROR_CODES.NOT_FOUND, message: 'Dish not found.' });
     }
     return dish;

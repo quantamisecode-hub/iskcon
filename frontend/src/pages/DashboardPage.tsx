@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '../hooks/useAuth';
 import { fetchDashboardSummary, type DashboardSummary } from '../features/dashboard/api/dashboard.api';
 import { AdminDashboard } from '../features/dashboard/components/AdminDashboard';
+import { EventCreatorDashboard } from '../features/dashboard/components/EventCreatorDashboard';
 import { ExecutorDashboard } from '../features/dashboard/components/ExecutorDashboard';
 import { RefreshIcon } from '../features/dashboard/components/icons';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -82,6 +83,8 @@ export function DashboardPage() {
         </div>
       ) : summary?.role === 'ADMIN' ? (
         <AdminDashboard summary={summary} />
+      ) : summary?.role === 'EVENT_CREATOR' ? (
+        <EventCreatorDashboard summary={summary} />
       ) : summary ? (
         <ExecutorDashboard summary={summary} />
       ) : null}

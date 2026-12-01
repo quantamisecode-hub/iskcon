@@ -13,6 +13,7 @@ import {
   fetchFoodItems,
   fetchDishes,
   fetchUnits,
+  issueEventMaterials,
   removeEventDish,
   removeEventMaterial,
   undoEvent,
@@ -31,6 +32,7 @@ import { createMaterialReturn, fetchReturnableLines, type ReturnableLine } from 
 import { EventStatusBadge } from '../features/events/components/EventStatusBadge';
 import { EventFormModal } from '../features/events/components/EventFormModal';
 import { useAuth } from '../hooks/useAuth';
+import { hasAnyFrontendPermission, hasFrontendPermission } from '../constants/permissions';
 import { onRealtime, SOCKET_EVENT } from '../services/realtime/socketClient';
 import { MultiAddPanel, type MultiAddEntry } from '../features/events/components/MultiAddPanel';
 import { Modal } from '../components/ui/Modal';
@@ -130,15 +132,22 @@ export function EventDetailPage() {
   const [units, setUnits] = useState<UnitRef[]>([]);
   // §39 material summary (computed server-side on demand, never stored).
   const [summary, setSummary] = useState<EventMaterialSummary | null>(null);
-  // "Return Materials" modal (EXECUTOR only — submitting never moves stock).
+  // "Return Materials" modal (COMPLETED events — submitting never moves stock).
   const [showReturn, setShowReturn] = useState(false);
   const [returnLines, setReturnLines] = useState<ReturnableLine[] | null>(null);
+  const [returnMeta, setReturnMeta] = useState<{ hasAllocatedMaterials: boolean; hasAnyIssuedMaterials: boolean } | null>(null);
   const [returnQty, setReturnQty] = useState<Record<string, string>>({});
   const [returnReason, setReturnReason] = useState('EXTRA_MATERIAL');
   const [returnReasonNote, setReturnReasonNote] = useState('');
   const [returnNotes, setReturnNotes] = useState('');
   const [returnError, setReturnError] = useState<string | null>(null);
   const [returnBusy, setReturnBusy] = useState(false);
+  // Direct "Issue Materials" modal (ADMIN only — deducts inventory & links eventId).
+  const [showIssueModal, setShowIssueModal] = useState(false);
+  const [issueQty, setIssueQty] = useState<Record<string, string>>({});
+  const [issueNotes, setIssueNotes] = useState('');
+  const [issueError, setIssueError] = useState<string | null>(null);
+  const [issueBusy, setIssueBusy] = useState(false);
   // "+ Request Additional Material" modal (EXECUTOR only — a NEW request row).
   const [showAdditional, setShowAdditional] = useState(false);
   const [additionalReason, setAdditionalReason] = useState('');
@@ -151,8 +160,19 @@ export function EventDetailPage() {
   const { user } = useAuth();
   const isAdmin = user?.role === 'ADMIN';
   const isExecutor = user?.role === 'EXECUTOR';
-  const canUpdate = isAdmin || (user?.permissions ?? []).includes('events:update');
-  const canDelete = isAdmin || (user?.permissions ?? []).includes('events:delete');
+  const hideReturnPricing = user?.role === 'EVENT_CREATOR';
+  const canUpdate = hasFrontendPermission(user, 'events:update');
+  const canDelete = hasFrontendPermission(user, 'events:delete');
+  const canPlanDishes =
+    canUpdate || hasAnyFrontendPermission(user, ['dishes:create', 'dishes:update']);
+  const canLoadPlanningMasters =
+    isAdmin || isExecutor || canPlanDishes || hasFrontendPermission(user, 'dishes:read');
+  const canViewReturnMaterials = hasAnyFrontendPermission(user, ['returns:view_materials', 'returns:create']);
+  const canCreateReturn = hasFrontendPermission(user, 'returns:create');
+  const canReadRequests =
+    isAdmin || hasAnyFrontendPermission(user, ['requests:read', 'requests:create', 'requests:update', 'requests:delete']);
+  const canCreateRequest = !isAdmin && hasFrontendPermission(user, 'requests:create');
+  const canIssueMaterials = hasFrontendPermission(user, 'inventory:delete');
 
   // ADMIN-only financial statement + non-inventory event expenses.
   const [statement, setStatement] = useState<EventFinancialStatement | null>(null);
@@ -206,7 +226,10 @@ export function EventDetailPage() {
 
   // Open material request for this event (one open at a time per event).
   useEffect(() => {
-    if (!id) return;
+    if (!id || !canReadRequests) {
+      setOpenRequest(null);
+      return;
+    }
     fetchMaterialRequests({ eventId: id, pageSize: 1 })
       .then((r) => {
         const open = r.requests.find((req) =>
@@ -215,14 +238,15 @@ export function EventDetailPage() {
         setOpenRequest(open ? { id: open.id, requestCode: open.requestCode, status: open.status } : null);
       })
       .catch(() => setOpenRequest(null));
-  }, [id, event]);
+  }, [id, event?.id, event?.status, event?.updatedAt, canReadRequests]);
 
-  // Fetch dropdown data once.
+  // Fetch dropdown data once (only for roles/permissions that can view planning masters).
   useEffect(() => {
+    if (!canLoadPlanningMasters) return;
     fetchFoodItems({ pageSize: 100 }).then(setFoodItems).catch(() => setFoodItems([]));
     fetchDishes({ isActive: true, pageSize: 100 }).then((d) => setAvailableDishes(d.dishes.map((x) => ({ id: x.id, name: x.name })))).catch(() => setAvailableDishes([]));
     fetchUnits().then((u) => setUnits(u.map((x) => ({ id: x.id, symbol: x.symbol, name: x.name })))).catch(() => setUnits([]));
-  }, []);
+  }, [canLoadPlanningMasters]);
 
   // §39 material summary — recomputed on every event change so issued/returned
   // figures stay truthful after an approval, issue, return or cancellation.
@@ -233,7 +257,7 @@ export function EventDetailPage() {
       .then((s) => { if (!cancelled) setSummary(s); })
       .catch(() => { if (!cancelled) setSummary(null); });
     return () => { cancelled = true; };
-  }, [id, event]);
+  }, [id, event?.id, event?.status, event?.updatedAt]);
 
   // Live refresh: when another session cancels THIS event (event:cancelled),
   // reload so the cancelled panel + §39 summary appear without a manual refresh.
@@ -246,8 +270,10 @@ export function EventDetailPage() {
     return () => { unsubscribe(); };
   }, [id, load]);
 
-  // Event can be edited if status is editable and the user has update permission.
+  // Event details can be edited if status is editable and the user has events:update permission.
+  // Dishes/materials inside the event can be edited if status is editable and the user has events:update or dish permissions.
   const isEditable = event ? EDITABLE.has(event.status) && canUpdate : false;
+  const isPlanningEditable = event ? EDITABLE.has(event.status) && canPlanDishes : false;
 
   // Per-food-item shortfall across ALL committed (non-draft) lines in this event.
   const refillNeeds = useMemo(() => {
@@ -530,45 +556,136 @@ export function EventDetailPage() {
   };
 
   /**
-   * §41–§46 RETURN — EXECUTOR only. POSTing creates the return at
-   * PENDING_ADMIN_REVIEW; stock is untouched until an admin accepts it.
+   * Event Completion Return Materials flow.
+   * Only available on COMPLETED events; POSTing creates a PENDING_ADMIN_REVIEW
+   * request without modifying available inventory until Admin approval.
    */
-  const hasReturnableMaterial = summary?.lines.some((line) => line.returnableQuantity > 0) ?? false;
+  const hasReturnableMaterial =
+    event?.status === 'COMPLETED' && (summary?.lines.some((line) => line.returnableQuantity > 0) ?? false);
 
   const openReturnModal = () => {
-    if (!hasReturnableMaterial) return;
+    if (!event || event.status !== 'COMPLETED') return;
     setReturnError(null);
     setReturnQty({});
     setReturnReason('EXTRA_MATERIAL');
     setReturnReasonNote('');
     setReturnNotes('');
     setReturnLines(null);
+    setReturnMeta(null);
     setShowReturn(true);
     if (!id) return;
     fetchReturnableLines(id)
-      .then((r) => setReturnLines(r.lines))
+      .then((r) => {
+        setReturnLines(r.lines);
+        setReturnMeta({
+          hasAllocatedMaterials: Boolean(r.hasAllocatedMaterials),
+          hasAnyIssuedMaterials: Boolean(r.hasAnyIssuedMaterials ?? r.lines.length > 0),
+        });
+      })
       .catch(() => setReturnError('Could not load returnable material.'));
   };
 
+  const plannedMaterialsByFood = useMemo(() => {
+    if (!event) return [];
+    const map = new Map<string, { foodItemId: string; name: string; unitSymbol: string; planned: number; stock: number }>();
+    for (const dish of event.dishes) {
+      for (const m of dish.materials) {
+        if (m.isDraft) continue;
+        const prev = map.get(m.foodItem.id);
+        if (prev) {
+          prev.planned = Math.round((prev.planned + m.plannedQuantity) * 1000) / 1000;
+        } else {
+          map.set(m.foodItem.id, {
+            foodItemId: m.foodItem.id,
+            name: m.foodItem.name,
+            unitSymbol: m.unit.symbol,
+            planned: m.plannedQuantity,
+            stock: m.foodItem.currentStock,
+          });
+        }
+      }
+    }
+    return [...map.values()];
+  }, [event]);
+
+  const openIssueModal = () => {
+    if (!event || !canIssueMaterials) return;
+    const defaults: Record<string, string> = {};
+    for (const row of plannedMaterialsByFood) {
+      const alreadyIssued = summary?.lines.find((l) => l.foodItemId === row.foodItemId)?.issuedQuantity ?? 0;
+      const remainingToIssue = Math.max(0, Math.round((row.planned - alreadyIssued) * 1000) / 1000);
+      if (remainingToIssue > 0) defaults[row.foodItemId] = String(remainingToIssue);
+    }
+    setIssueQty(defaults);
+    setIssueNotes('');
+    setIssueError(null);
+    setShowIssueModal(true);
+  };
+
+  const submitIssueMaterials = () => {
+    if (!event || !canIssueMaterials) return;
+    const items: Array<{ foodItemId: string; quantity: number }> = [];
+    for (const row of plannedMaterialsByFood) {
+      const raw = (issueQty[row.foodItemId] ?? '').trim();
+      if (!raw || raw === '0') continue;
+      const quantity = Math.round(Number(raw) * 1000) / 1000;
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        setIssueError(`Enter a valid positive quantity for ${row.name}.`);
+        return;
+      }
+      items.push({ foodItemId: row.foodItemId, quantity });
+    }
+    if (items.length === 0) {
+      setIssueError('Enter a quantity for at least one material to issue.');
+      return;
+    }
+    setIssueBusy(true);
+    setIssueError(null);
+    issueEventMaterials(event.id, { items, notes: issueNotes.trim() || null })
+      .then((res) => {
+        setSummary(res.summary);
+        setShowIssueModal(false);
+        showNotice(`Issued ${res.issued.length} material line(s) from inventory to ${event.eventCode}.`);
+      })
+      .catch((err) => {
+        const msg = (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message;
+        setIssueError(msg ?? 'Could not issue materials to this event.');
+      })
+      .finally(() => setIssueBusy(false));
+  };
+
+  const returnEstimatedTotal = useMemo(() => {
+    if (!returnLines || hideReturnPricing) return null;
+    let total = 0;
+    let hasPriced = false;
+    for (const line of returnLines) {
+      const qty = Number((returnQty[line.foodItemId] ?? '').trim());
+      if (!Number.isFinite(qty) || qty <= 0 || line.originalUnitCost === null) continue;
+      hasPriced = true;
+      total += qty * line.originalUnitCost;
+    }
+    return hasPriced ? Math.round(total * 100) / 100 : null;
+  }, [returnLines, returnQty, hideReturnPricing]);
+
   const submitReturn = () => {
-    if (!event || !returnLines) return;
+    if (!event || !returnLines || !canCreateReturn) return;
     const items: Array<{ foodItemId: string; quantity: number }> = [];
     for (const line of returnLines) {
       const raw = (returnQty[line.foodItemId] ?? '').trim();
       if (raw === '' || raw === '0') continue;
-      const quantity = Number(raw);
+      const quantity = Math.round(Number(raw) * 1000) / 1000;
       if (!Number.isFinite(quantity) || quantity <= 0) {
         setReturnError(`Enter a quantity greater than zero for ${line.foodItemName}, or leave it blank.`);
         return;
       }
       if (quantity > line.returnableQuantity) {
-        setReturnError(`Only ${line.returnableQuantity} ${line.unitSymbol} of ${line.foodItemName} is still returnable.`);
+        setReturnError(`Only ${line.returnableQuantity} ${line.unitSymbol} of ${line.foodItemName} is eligible to return.`);
         return;
       }
-      items.push({ foodItemId: line.foodItemId, quantity: Math.round(quantity * 1000) / 1000 });
+      items.push({ foodItemId: line.foodItemId, quantity });
     }
     if (items.length === 0) {
-      setReturnError('Enter a quantity for at least one material.');
+      setReturnError('Enter a return quantity for at least one material.');
       return;
     }
     if (returnReason === 'OTHER' && !returnReasonNote.trim()) {
@@ -585,7 +702,8 @@ export function EventDetailPage() {
     })
       .then((created) => {
         setShowReturn(false);
-        showNotice(`Return ${created.returnCode} submitted for admin review — stock unchanged.`);
+        showNotice(`Return request ${created.returnCode} submitted for admin approval — inventory unchanged until approved.`);
+        return fetchEventMaterialSummary(event.id).then(setSummary).catch(() => undefined);
       })
       .catch((err) => {
         const msg = (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message;
@@ -746,7 +864,7 @@ export function EventDetailPage() {
                     showNotice(`Event moved to ${action.target}.`),
                   );
                 }}
-                className={`rounded-xl px-4 py-2.5 text-xs font-bold uppercase tracking-wider transition focus-visible:outline-none focus-visible:ring-2 disabled:opacity-60 ${
+                className={`rounded-xl px-4 py-2.5 text-xs font-bold uppercase tracking-wider transition focus-visible:outline-none focus-visible:ring-2 disabled:cursor-not-allowed disabled:border-border disabled:bg-slate-100 disabled:text-slate-400 disabled:opacity-70 disabled:shadow-none disabled:hover:bg-slate-100 ${
                   action.tone === 'danger'
                     ? 'border border-danger/40 text-danger hover:bg-danger-soft focus-visible:ring-danger/40'
                     : 'bg-primary text-primary-foreground hover:bg-primary-dark focus-visible:ring-primary'
@@ -929,7 +1047,7 @@ export function EventDetailPage() {
                 )}
                 {event.donationGivenBy && (
                   <p className="text-sm leading-relaxed text-secondary">
-                    <span className="font-semibold text-ink">Given by:</span> {event.donationGivenBy}
+                    <span className="font-semibold text-ink">Donated By:</span> {event.donationGivenBy}
                   </p>
                 )}
                 {event.trNumber && (
@@ -960,24 +1078,39 @@ export function EventDetailPage() {
             <div className="flex flex-wrap items-center gap-2">
               {openRequest && (
                 <Link to={`/requests/${openRequest.id}`} className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 transition hover:bg-amber-100">
-                  {openRequest.requestCode} · {OPEN_REQUEST_LABEL[openRequest.status] ?? openRequest.status} → View
+                  {openRequest.requestCode} · {OPEN_REQUEST_LABEL[openRequest.status] ?? openRequest.status} → {openRequest.status === 'DRAFT' ? 'Open & Submit' : 'View'}
                 </Link>
               )}
-              {isExecutor && (
+              {canCreateRequest && (
                 <>
                   {!openRequest && (
                     <button
                       type="button"
-                      disabled={isBusy || committedLines.length === 0 || !dishQuantitiesValid}
+                      disabled={
+                        isBusy ||
+                        committedLines.length === 0 ||
+                        !dishQuantitiesValid ||
+                        event.status === 'CANCELLED' ||
+                        event.status === 'COMPLETED' ||
+                        (summary !== null &&
+                          summary.totals.plannedQuantity > 0 &&
+                          summary.totals.issuedQuantity >= summary.totals.plannedQuantity)
+                      }
                       title={
                         !dishQuantitiesValid
                           ? quantityGateMessage
                           : committedLines.length === 0
                             ? 'Commit at least one material line first'
-                            : 'Request materials from the committed plan'
+                            : event.status === 'CANCELLED' || event.status === 'COMPLETED'
+                              ? 'This event no longer accepts material requests'
+                              : summary !== null &&
+                                  summary.totals.plannedQuantity > 0 &&
+                                  summary.totals.issuedQuantity >= summary.totals.plannedQuantity
+                                ? 'All planned materials have already been issued for this event'
+                                : 'Request materials from the committed plan'
                       }
                       onClick={openCreateRequest}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-primary-foreground shadow-sm transition hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-primary-foreground shadow-sm transition hover:bg-primary-dark disabled:cursor-not-allowed disabled:border disabled:border-border disabled:bg-slate-100 disabled:text-slate-400 disabled:opacity-70 disabled:shadow-none disabled:hover:bg-slate-100"
                     >
                       <PlusIcon className="h-4 w-4" />
                       Create Material Request
@@ -997,30 +1130,43 @@ export function EventDetailPage() {
                             : 'Raise an additional request against the committed plan'
                     }
                     onClick={openAdditionalModal}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-primary/40 bg-primary-soft px-3.5 py-2 text-xs font-bold text-primary-deep shadow-sm transition hover:bg-primary-soft/70 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-primary/40 bg-primary-soft px-3.5 py-2 text-xs font-bold text-primary-deep shadow-sm transition hover:bg-primary-soft/70 disabled:cursor-not-allowed disabled:border-border disabled:bg-slate-100 disabled:text-slate-400 disabled:opacity-70 disabled:shadow-none disabled:hover:bg-slate-100"
                   >
                     <PlusIcon className="h-4 w-4" />
                     Request Additional Material
                   </button>
-                  {/* §41: eligibility is issued − accepted returned, so this stays
-                      available even after the event is cancelled or completed. */}
+                </>
+              )}
+              {canIssueMaterials && (event.status === 'PLANNING' || event.status === 'READY') && committedLines.length > 0 && (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={openIssueModal}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-primary/40 bg-primary-soft px-3.5 py-2 text-xs font-bold text-primary-deep shadow-sm transition hover:bg-primary-soft/70 disabled:cursor-not-allowed disabled:border-border disabled:bg-slate-100 disabled:text-slate-400 disabled:opacity-70 disabled:shadow-none disabled:hover:bg-slate-100"
+                >
+                  <TruckIcon className="h-4 w-4" />
+                  Issue Materials
+                </button>
+              )}
+              {event.status === 'COMPLETED' &&
+                (canViewReturnMaterials || canCreateReturn) &&
+                (user?.role !== 'EVENT_CREATOR' || event.createdBy === user?.id) && (
                   <button
                     type="button"
-                    disabled={isBusy || !hasReturnableMaterial}
+                    disabled={isBusy}
                     title={
                       hasReturnableMaterial
-                        ? 'Return issued material that was not used'
-                        : 'No material is currently returnable for this event'
+                        ? 'Return remaining materials from this completed event'
+                        : 'Inspect issued materials and return eligibility'
                     }
                     onClick={openReturnModal}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800 shadow-sm transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800 shadow-sm transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:border-border disabled:bg-slate-100 disabled:text-slate-400 disabled:opacity-70 disabled:shadow-none disabled:hover:bg-slate-100"
                   >
                     <TruckIcon className="h-4 w-4" />
                     Return Materials
                   </button>
-                </>
-              )}
-              {isEditable && (
+                )}
+              {isPlanningEditable && (
                 <AddDishControl
 
                     availableDishes={availableDishes.filter(
@@ -1065,7 +1211,7 @@ export function EventDetailPage() {
             <div className="rounded-2xl border border-dashed border-border-strong/70 bg-card p-10 text-center">
               <p className="text-base font-bold text-ink">No dishes yet</p>
               <p className="mx-auto mt-1.5 max-w-sm text-sm text-secondary">
-                {isEditable ? 'Add a dish to start planning its materials.' : 'Dishes will appear here once they are added.'}
+                {isPlanningEditable ? 'Add a dish to start planning its materials.' : 'Dishes will appear here once they are added.'}
               </p>
             </div>
           ) : (
@@ -1076,7 +1222,7 @@ export function EventDetailPage() {
                 eventDish={eventDish}
                 foodItems={foodItems}
                 units={units}
-                isEditable={isEditable}
+                isEditable={isPlanningEditable}
                 isBusy={isBusy}
                 onChanged={(updated) => setEvent(updated)}
                 onNotice={showNotice}
@@ -1597,15 +1743,21 @@ export function EventDetailPage() {
         </Modal>
       )}
 
-      {/* §41–§46 RETURN MATERIALS — EXECUTOR only. Loading returnable lines
-          live from the server; posting never moves stock. */}
+      {/* RETURN MATERIALS — COMPLETED events only. Submitting enters PENDING_ADMIN_REVIEW
+          without moving stock until an Admin approves the return. */}
       {showReturn && (
-        <Modal title="Return Materials" onClose={() => setShowReturn(false)} maxWidthClass="max-w-2xl">
+        <Modal title="Return Materials" onClose={() => setShowReturn(false)} maxWidthClass="max-w-5xl">
           <div className="space-y-4">
             <p className="text-sm leading-relaxed text-secondary">
-              Return material that was issued for <strong className="text-ink">{event.name}</strong> but not used.
-              You can only return what is <strong className="text-ink">still returnable</strong> (issued minus what has already been accepted back).
-              <strong className="text-ink"> Submitting does not change stock</strong> — an admin must accept the return first.
+              Select remaining material quantities after <strong className="text-ink">{event.name}</strong> completed.
+              {hideReturnPricing
+                ? ' Returned items wait for Admin approval before entering inventory.'
+                : (
+                  <>
+                    {' '}
+                    Returned items preserve their <strong className="text-ink">original issue cost</strong> and wait for Admin approval before entering inventory.
+                  </>
+                )}
             </p>
 
             {!returnLines ? (
@@ -1615,47 +1767,101 @@ export function EventDetailPage() {
               </div>
             ) : returnLines.length === 0 ? (
               <div className="rounded-xl border border-dashed border-border-strong/70 bg-background p-6 text-center">
-                <p className="text-sm font-bold text-ink">Nothing left to return.</p>
+                <p className="text-sm font-bold text-ink">
+                  {returnMeta?.hasAnyIssuedMaterials
+                    ? 'No remaining returnable quantity.'
+                    : 'Nothing issued for this event.'}
+                </p>
                 <p className="mx-auto mt-1 max-w-md text-xs text-secondary">
-                  Every quantity issued for this event has already been returned and accepted.
+                  {returnMeta?.hasAnyIssuedMaterials
+                    ? 'All issued quantities for this event have already been returned or have pending return requests.'
+                    : returnMeta?.hasAllocatedMaterials
+                      ? 'This event currently has planned/allocated materials only without an inventory issue transaction. Before returning, an Admin must issue materials (via Undo to Ready → Issue Materials, a Material Request issue, or Inventory → Stock Out linked to this event).'
+                      : 'Only materials actually issued to this event can be returned.'}
                 </p>
               </div>
             ) : (
-              <div className="max-h-72 overflow-auto rounded-xl border border-border">
-                <table className="w-full text-sm">
-                  <thead className="sticky top-0">
-                    <tr className="border-b border-border bg-background text-left text-[10px] font-bold uppercase tracking-[0.18em] text-secondary">
+              <div className="max-h-80 overflow-auto rounded-xl border border-border">
+                <table className={`w-full ${hideReturnPricing ? 'min-w-[700px]' : 'min-w-[920px]'} text-sm`}>
+                  <thead className="sticky top-0 z-10">
+                    <tr className="border-b border-border bg-background text-left text-[10px] font-bold uppercase tracking-[0.16em] text-secondary">
                       <th className="px-3 py-2.5">Material</th>
-                      <th className="px-3 py-2.5 text-right">Returnable</th>
+                      <th className="px-3 py-2.5 text-right">Allocated</th>
+                      <th className="px-3 py-2.5 text-right">Actually Issued</th>
+                      <th className="px-3 py-2.5 text-right">Prev. Returned</th>
+                      <th className="px-3 py-2.5 text-right">Pending Return</th>
+                      <th className="px-3 py-2.5 text-right">Remaining Returnable</th>
+                      {!hideReturnPricing && <th className="px-3 py-2.5 text-right">Orig. Issue Cost</th>}
                       <th className="px-3 py-2.5 text-right">Return Qty</th>
+                      {!hideReturnPricing && <th className="px-3 py-2.5 text-right">Est. Value</th>}
                     </tr>
                   </thead>
                   <tbody>
-                    {returnLines.map((line) => (
-                      <tr key={line.foodItemId} className="border-b border-border/60 last:border-0">
-                        <td className="px-3 py-2.5">
-                          <p className="font-semibold text-ink">{line.foodItemName}</p>
-                          <p className="text-[11px] text-muted">In stock: {line.availableStock} {line.unitSymbol}</p>
-                        </td>
-                        <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-emerald-700">
-                          {line.returnableQuantity} {line.unitSymbol}
-                        </td>
-                        <td className="px-3 py-2.5 text-right">
-                          <input
-                            type="number"
-                            min={0}
-                            max={line.returnableQuantity}
-                            step="any"
-                            value={returnQty[line.foodItemId] ?? ''}
-                            onChange={(e) => setReturnQty((prev) => ({ ...prev, [line.foodItemId]: e.target.value }))}
-                            aria-label={`Quantity of ${line.foodItemName} to return`}
-                            className="w-24 rounded-lg border border-border-strong/70 bg-white px-2 py-1.5 text-right text-sm tabular-nums outline-none focus:border-primary"
-                          />
-                        </td>
-                      </tr>
-                    ))}
+                    {returnLines.map((line) => {
+                      const rawQty = Number((returnQty[line.foodItemId] ?? '').trim());
+                      const validQty = Number.isFinite(rawQty) && rawQty > 0 ? Math.min(rawQty, line.returnableQuantity) : 0;
+                      const lineEstValue =
+                        !hideReturnPricing && validQty > 0 && line.originalUnitCost !== null
+                          ? Math.round(validQty * line.originalUnitCost * 100) / 100
+                          : null;
+                      return (
+                        <tr key={line.foodItemId} className="border-b border-border/60 last:border-0">
+                          <td className="px-3 py-2.5">
+                            <p className="font-semibold text-ink">{line.foodItemName}</p>
+                            <p className="text-[11px] text-muted">
+                              {line.sourceLotNumber ? `Batch ${line.sourceLotNumber} · ` : ''}Stock: {line.availableStock} {line.unitSymbol}
+                            </p>
+                          </td>
+                          <td className="px-3 py-2.5 text-right tabular-nums text-secondary">
+                            {line.allocatedQuantity} {line.unitSymbol}
+                          </td>
+                          <td className="px-3 py-2.5 text-right tabular-nums text-secondary">
+                            {line.totalIssuedQuantity} {line.unitSymbol}
+                          </td>
+                          <td className="px-3 py-2.5 text-right tabular-nums text-secondary">
+                            {line.previouslyReturnedQuantity} {line.unitSymbol}
+                          </td>
+                          <td className="px-3 py-2.5 text-right tabular-nums text-amber-800">
+                            {line.pendingReturnQuantity} {line.unitSymbol}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-emerald-700">
+                            {line.returnableQuantity} {line.unitSymbol}
+                          </td>
+                          {!hideReturnPricing && (
+                            <td className="px-3 py-2.5 text-right tabular-nums text-secondary">
+                              {line.originalUnitCost !== null ? formatINR(line.originalUnitCost) : '—'}
+                            </td>
+                          )}
+                          <td className="px-3 py-2.5 text-right">
+                            <input
+                              type="number"
+                              min={0}
+                              max={line.returnableQuantity}
+                              step="any"
+                              disabled={!canCreateReturn || line.returnableQuantity <= 0}
+                              value={returnQty[line.foodItemId] ?? ''}
+                              onChange={(e) => setReturnQty((prev) => ({ ...prev, [line.foodItemId]: e.target.value }))}
+                              aria-label={`Quantity of ${line.foodItemName} to return`}
+                              className="w-24 rounded-lg border border-border-strong/70 bg-white px-2 py-1.5 text-right text-sm tabular-nums outline-none focus:border-primary disabled:bg-background disabled:text-muted"
+                            />
+                          </td>
+                          {!hideReturnPricing && (
+                            <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-ink">
+                              {lineEstValue !== null ? formatINR(lineEstValue) : '—'}
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
+              </div>
+            )}
+
+            {!hideReturnPricing && returnEstimatedTotal !== null && (
+              <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-2.5 text-sm">
+                <span className="font-semibold text-emerald-950">Estimated Return Value (at original issue cost)</span>
+                <span className="font-bold tabular-nums text-emerald-900">{formatINR(returnEstimatedTotal)}</span>
               </div>
             )}
 
@@ -1668,7 +1874,7 @@ export function EventDetailPage() {
                   onChange={(e) => setReturnReason(e.target.value)}
                   className="w-full rounded-xl border border-border-strong/70 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-primary"
                 >
-                  <option value="EXTRA_MATERIAL">Extra material issued</option>
+                  <option value="EXTRA_MATERIAL">Extra material remaining after event</option>
                   <option value="SPOILAGE">Spoilage / damage</option>
                   <option value="QUALITY">Quality issue</option>
                   <option value="OTHER">Other</option>
@@ -1693,17 +1899,20 @@ export function EventDetailPage() {
             </div>
 
             <div>
-              <FieldLabel htmlFor="return-notes" className="mb-1.5 block text-xs font-semibold text-ink">Notes (optional)</FieldLabel>
+              <FieldLabel htmlFor="return-notes" className="mb-1.5 block text-xs font-semibold text-ink">Remarks / Notes (optional)</FieldLabel>
               <textarea
                 id="return-notes"
                 rows={2}
                 value={returnNotes}
                 onChange={(e) => setReturnNotes(e.target.value)}
-                placeholder="Anything the reviewing admin should know"
+                placeholder="Condition of returned stock or notes for Admin review"
                 className="w-full rounded-xl border border-border-strong/70 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-primary"
               />
             </div>
 
+            {!canCreateReturn && (
+              <p className="text-xs font-medium text-amber-800">You have read-only access to return materials (`returns:create` required to submit).</p>
+            )}
             {returnError && <p role="alert" className="text-xs font-semibold text-danger">{returnError}</p>}
 
             <div className="flex items-center justify-end gap-3">
@@ -1712,11 +1921,87 @@ export function EventDetailPage() {
               </button>
               <button
                 type="button"
-                disabled={returnBusy || !returnLines}
+                disabled={returnBusy || !returnLines || !canCreateReturn || !hasReturnableMaterial}
                 onClick={submitReturn}
                 className="rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary-dark disabled:opacity-70"
               >
-                {returnBusy ? 'Submitting…' : 'Submit Return for Review'}
+                {returnBusy ? 'Submitting…' : 'Submit Return Request'}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* ADMIN DIRECT ISSUE MATERIALS — deducts inventory via LIFO and links eventId */}
+      {showIssueModal && (
+        <Modal title="Issue Materials to Event" onClose={() => setShowIssueModal(false)} maxWidthClass="max-w-3xl">
+          <div className="space-y-4">
+            <p className="text-sm leading-relaxed text-secondary">
+              Issue allocated materials from inventory for <strong className="text-ink">{event.name}</strong> ({event.eventCode}).
+              Stock is deducted using <strong className="text-ink">returned-priority + LIFO</strong> batches and linked to this event for financial tracking and returns.
+            </p>
+            <div className="max-h-72 overflow-auto rounded-xl border border-border">
+              <table className="w-full text-sm">
+                <thead className="sticky top-0 z-10">
+                  <tr className="border-b border-border bg-background text-left text-[10px] font-bold uppercase tracking-[0.16em] text-secondary">
+                    <th className="px-3 py-2.5">Material</th>
+                    <th className="px-3 py-2.5 text-right">Planned</th>
+                    <th className="px-3 py-2.5 text-right">Already Issued</th>
+                    <th className="px-3 py-2.5 text-right">In Stock</th>
+                    <th className="px-3 py-2.5 text-right">Issue Qty</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {plannedMaterialsByFood.map((row) => {
+                    const summaryLine = summary?.lines.find((s) => s.foodItemId === row.foodItemId);
+                    const alreadyIssued = summaryLine?.issuedQuantity ?? 0;
+                    const inStock = summaryLine?.availableStock ?? row.stock;
+                    return (
+                      <tr key={row.foodItemId} className="border-b border-border/60 last:border-0">
+                        <td className="px-3 py-2.5 font-semibold text-ink">{row.name}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-secondary">{row.planned} {row.unitSymbol}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-secondary">{alreadyIssued} {row.unitSymbol}</td>
+                        <td className="px-3 py-2.5 text-right tabular-nums text-secondary">{inStock} {row.unitSymbol}</td>
+                        <td className="px-3 py-2.5 text-right">
+                          <input
+                            type="number"
+                            min={0}
+                            step="any"
+                            value={issueQty[row.foodItemId] ?? ''}
+                            onChange={(e) => setIssueQty((prev) => ({ ...prev, [row.foodItemId]: e.target.value }))}
+                            aria-label={`Issue quantity for ${row.name}`}
+                            className="w-24 rounded-lg border border-border-strong/70 bg-white px-2 py-1.5 text-right text-sm tabular-nums outline-none focus:border-primary"
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div>
+              <FieldLabel htmlFor="issue-notes" className="mb-1.5 block text-xs font-semibold text-ink">Issue Notes (optional)</FieldLabel>
+              <textarea
+                id="issue-notes"
+                rows={2}
+                value={issueNotes}
+                onChange={(e) => setIssueNotes(e.target.value)}
+                placeholder="Notes recorded on inventory STOCK_OUT ledger"
+                className="w-full rounded-xl border border-border-strong/70 bg-white px-3.5 py-2 text-sm outline-none focus:border-primary"
+              />
+            </div>
+            {issueError && <p role="alert" className="text-xs font-semibold text-danger">{issueError}</p>}
+            <div className="flex items-center justify-end gap-3">
+              <button type="button" onClick={() => setShowIssueModal(false)} className="rounded-xl border border-border-strong/60 px-4 py-2.5 text-sm font-semibold text-ink hover:bg-background">
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={issueBusy}
+                onClick={submitIssueMaterials}
+                className="rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary-dark disabled:opacity-70"
+              >
+                {issueBusy ? 'Issuing…' : 'Confirm Issue & Deduct Stock'}
               </button>
             </div>
           </div>

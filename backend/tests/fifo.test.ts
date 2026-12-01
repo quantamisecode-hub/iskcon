@@ -111,8 +111,8 @@ afterAll(async () => {
 });
 
 // ---------------------------------------------------------------------------
-describe('FIFO — lot creation & ordering', () => {
-  it('three purchases create three lots with vendor/date/cost and oldest-first order', async () => {
+describe('LIFO — lot creation & ordering', () => {
+  it('three purchases create three lots with vendor/date/cost and newest-first (LIFO) order', async () => {
     const item = await createItem();
     const a = await createVendor('Vendor A');
     const b = await createVendor('Vendor B');
@@ -123,18 +123,18 @@ describe('FIFO — lot creation & ordering', () => {
 
     const list = await lots(item);
     expect(list).toHaveLength(3);
-    expect(list.map((l) => Number(l.quantityReceived))).toEqual([100, 200, 150]);
-    expect(list.map((l) => Number(l.unitCost))).toEqual([15, 20, 22]);
-    expect(list.map((l) => l.receivedDate.slice(0, 10))).toEqual(['2026-11-01', '2026-11-10', '2026-11-18']);
+    expect(list.map((l) => Number(l.quantityReceived))).toEqual([150, 200, 100]);
+    expect(list.map((l) => Number(l.unitCost))).toEqual([22, 20, 15]);
+    expect(list.map((l) => l.receivedDate.slice(0, 10))).toEqual(['2026-11-18', '2026-11-10', '2026-11-01']);
     expect(list[0].lotNumber).toMatch(/^LOT-\d{8}-\d{6}$/);
-    expect(Number(list[0].totalCost)).toBe(1500);
+    expect(Number(list[0].totalCost)).toBe(3300);
     expect(await stock(item)).toBe(450);
   });
 });
 
 // ---------------------------------------------------------------------------
-describe('FIFO — allocation scenarios from the specification', () => {
-  it('preview is non-mutating and returns the oldest lots first', async () => {
+describe('LIFO — allocation scenarios', () => {
+  it('preview is non-mutating and returns the newest lots first', async () => {
     const item = await createItem();
     const a = await createVendor('Vendor A');
     const b = await createVendor('Vendor B');
@@ -143,19 +143,19 @@ describe('FIFO — allocation scenarios from the specification', () => {
 
     const before = await stock(item);
     const res = await request(app)
-      .get(`/api/v1/fifo/preview?foodItemId=${item}&quantity=180`)
+      .get(`/api/v1/fifo/preview?foodItemId=${item}&quantity=250`)
       .set('Cookie', cookie);
     expect(res.status).toBe(200);
     const p = res.body.data;
     expect(p.sufficient).toBe(true);
-    expect(p.allocations.map((x: PreviewLine) => Number(x.quantityAllocated))).toEqual([100, 80]);
-    expect(p.allocations.map((x: PreviewLine) => Number(x.unitCost))).toEqual([15, 20]);
-    expect(Number(p.totalCost)).toBe(3100);
+    expect(p.allocations.map((x: PreviewLine) => Number(x.quantityAllocated))).toEqual([200, 50]);
+    expect(p.allocations.map((x: PreviewLine) => Number(x.unitCost))).toEqual([20, 15]);
+    expect(Number(p.totalCost)).toBe(4750);
     expect(await stock(item)).toBe(before);
     expect(await allocations(item)).toHaveLength(0);
   });
 
-  it('issues 180 KG as 100@15 + 80@20 and leaves 0 / 120 / 150', async () => {
+  it('issues 180 KG as 150@22 + 30@20 (LIFO) and leaves 0 / 170 / 100', async () => {
     const item = await createItem();
     const a = await createVendor('Vendor A');
     const b = await createVendor('Vendor B');
@@ -166,17 +166,17 @@ describe('FIFO — allocation scenarios from the specification', () => {
     const res = await stockOut(item, 180);
     expect(res.status).toBe(200);
     const list = await lots(item);
-    expect(list.map((l: LotRow) => Number(l.quantityRemaining))).toEqual([0, 120, 150]);
+    expect(list.map((l: LotRow) => Number(l.quantityRemaining))).toEqual([0, 170, 100]);
     expect(list.map((l: LotRow) => l.status)).toEqual(['CONSUMED', 'PARTIALLY_CONSUMED', 'AVAILABLE']);
 
     const alloc = await allocations(item);
-    expect(alloc.map((x) => Number(x.quantityAllocated))).toEqual([100, 80]);
-    expect(alloc.map((x) => Number(x.unitCost))).toEqual([15, 20]);
-    expect(Number(alloc[0].totalCost) + Number(alloc[1].totalCost)).toBe(3100);
+    expect(alloc.map((x) => Number(x.quantityAllocated))).toEqual([150, 30]);
+    expect(alloc.map((x) => Number(x.unitCost))).toEqual([22, 20]);
+    expect(Number(alloc[0].totalCost) + Number(alloc[1].totalCost)).toBe(3900);
     expect(await stock(item)).toBe(270);
   });
 
-  it('second issue of 200 KG consumes 120@20 + 80@22', async () => {
+  it('second issue of 200 KG consumes 170@20 + 30@15', async () => {
     const item = await createItem();
     const a = await createVendor('Vendor A');
     const b = await createVendor('Vendor B');
@@ -188,13 +188,13 @@ describe('FIFO — allocation scenarios from the specification', () => {
 
     const alloc = await allocations(item);
     const second = alloc.slice(2);
-    expect(second.map((x) => Number(x.quantityAllocated))).toEqual([120, 80]);
-    expect(second.map((x) => Number(x.unitCost))).toEqual([20, 22]);
-    expect(Number(second[0].totalCost) + Number(second[1].totalCost)).toBe(4160);
+    expect(second.map((x) => Number(x.quantityAllocated))).toEqual([170, 30]);
+    expect(second.map((x) => Number(x.unitCost))).toEqual([20, 15]);
+    expect(Number(second[0].totalCost) + Number(second[1].totalCost)).toBe(3850);
     expect((await lots(item)).map((l: LotRow) => Number(l.quantityRemaining))).toEqual([0, 0, 70]);
   });
 
-  it('new expensive lot does not jump the FIFO queue', async () => {
+  it('newer lot is consumed first under LIFO', async () => {
     const item = await createItem();
     const c = await createVendor('Vendor C');
     await stockIn(item, { quantity: 150, vendorId: c, unitCost: 22, receivedDate: '2026-11-18' });
@@ -203,17 +203,17 @@ describe('FIFO — allocation scenarios from the specification', () => {
     expect((await stockOut(item, 100)).status).toBe(200);
     const alloc = await allocations(item);
     expect(alloc.map((x) => Number(x.quantityAllocated))).toEqual([100]);
-    expect(Number(alloc[0].unitCost)).toBe(22);
+    expect(Number(alloc[0].unitCost)).toBe(25);
   });
 
-  it('never consumes cheaper/newer lots out of order after multiple issues', async () => {
+  it('consumes newest lots strictly in LIFO order across multiple lots', async () => {
     const item = await createItem();
     const v = await createVendor('Vendor D');
     await stockIn(item, { quantity: 20, vendorId: v, unitCost: 15, receivedDate: '2026-11-01' });
     await stockIn(item, { quantity: 50, vendorId: v, unitCost: 20, receivedDate: '2026-11-02' });
     await stockIn(item, { quantity: 100, vendorId: v, unitCost: 22, receivedDate: '2026-11-03' });
-    expect((await stockOut(item, 80)).status).toBe(200);
-    expect((await allocations(item)).map((x) => Number(x.quantityAllocated))).toEqual([20, 50, 10]);
+    expect((await stockOut(item, 120)).status).toBe(200);
+    expect((await allocations(item)).map((x) => Number(x.quantityAllocated))).toEqual([100, 20]);
   });
 });
 

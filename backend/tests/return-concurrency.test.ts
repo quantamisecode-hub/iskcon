@@ -117,6 +117,10 @@ async function buildIssuedStock(adminCookie: string, executorCookie: string, iss
   expect(issued.status).toBe(200);
   expect(issued.body.data.request.status).toBe('ISSUED');
 
+  // Event Completion is required before Return Materials is unlocked.
+  await request(app).patch(`/api/v1/events/${eventId}/status`).set('Cookie', adminCookie).send({ status: 'READY' });
+  await request(app).patch(`/api/v1/events/${eventId}/status`).set('Cookie', adminCookie).send({ status: 'COMPLETED' });
+
   return { eventId, eventMaterialId, initialRequestId, foodItemId, issueQty };
 }
 
@@ -208,80 +212,68 @@ describe('R1 — Return accept posts stock IN (reconciliation)', () => {
 // R2 — Parallel return accepts serialize; no over-return
 // ============================================================================
 
-describe('R2 — Parallel return accepts: no over-return', () => {
-  it('3 concurrent accepts of 40 each on 100 issued → only 100 total accepted, rest 409', async () => {
+describe('R2 — Parallel return creates & accepts: no duplicate pending over-return', () => {
+  it('3 concurrent creates of 40 each on 100 issued → at most 2 succeed (80 <= 100), accept serializes cleanly', async () => {
     const admin = await createTestUser('ADMIN');
     const executor = await createExecutorAssignedTo(admin.user);
     const issuedQty = 100;
     const { eventId, eventMaterialId, foodItemId } = await buildIssuedStock(admin.cookie, executor.cookie, issuedQty);
 
-    // Create 3 returns, each requesting 40 (total 120 > 100 returnable)
-    const returns = [];
-    for (let i = 0; i < 3; i++) {
-      const created = await createReturn(executor.cookie, eventId, eventMaterialId, 40, foodItemId);
-      expect(created.status).toBe(201);
-      returns.push(created.body.data.return.id);
-      createdReturnIds.push(created.body.data.return.id);
-    }
+    const createResults = await Promise.all(
+      [0, 1, 2].map(() => createReturn(executor.cookie, eventId, eventMaterialId, 40, foodItemId)),
+    );
+    const createdReturns = createResults.filter((r) => r.status === 201);
+    const rejectedCreates = createResults.filter((r) => r.status === 409);
+    expect(createdReturns.length).toBeLessThanOrEqual(2);
+    expect(createdReturns.length + rejectedCreates.length).toBe(3);
 
-    // Accept all 3 concurrently
-    const results = await Promise.allSettled(returns.map((rid) => acceptReturn(admin.cookie, rid)));
-    const statuses = results.map((r) => (r.status === 'fulfilled' ? (r.value as { status: number }).status : 'rejected'));
-    const successes = statuses.filter((s) => s === 200).length;
-    const conflicts = statuses.filter((s) => s === 409).length;
+    const returnIds = createdReturns.map((r) => r.body.data.return.id as string);
+    createdReturnIds.push(...returnIds);
 
-    // Every accept is either success (200) or over-return rejection (409).
-    expect(successes + conflicts).toBe(3);
-    // Invariant: no over-return — total accepted can never exceed issued (100).
+    // Accept all created returns concurrently
+    const results = await Promise.allSettled(returnIds.map((rid) => acceptReturn(admin.cookie, rid)));
+    const fulfilled = results.filter((r): r is PromiseFulfilledResult<request.Response> => r.status === 'fulfilled');
+    const successes = fulfilled.filter((r) => r.value.status === 200).length;
+
     expect(successes * 40).toBeLessThanOrEqual(100);
-
     const stock = await getStock(foodItemId);
-    expect(stock).toBeGreaterThanOrEqual(0); // never negative
-    expect(stock).toBe(successes * 40); // each success adds exactly 40
+    expect(stock).toBeGreaterThanOrEqual(0);
+    expect(stock).toBe(successes * 40);
 
     const returnCount = await ledgerCountByType(foodItemId, 'RETURN');
-    expect(returnCount).toBe(successes); // one RETURN ledger row per successful accept
-
-    // Reconciliation: 0 (after issue) + successes * 40 = stock
-    expect(stock).toBe(successes * 40);
+    expect(returnCount).toBe(successes);
   });
 });
 
 // ============================================================================
-// R3 — High-concurrency return accepts on same inventory row
+// R3 — High-concurrency duplicate accept on same return
 // ============================================================================
 
-describe('R3 — High-concurrency return accepts', () => {
-  it('20 concurrent accepts of 10 each on 100 issued → exactly 10 accept, rest 409', async () => {
+describe('R3 — High-concurrency return accepts on same return', () => {
+  it('10 concurrent accepts on the same return → exactly 1 succeeds, rest 409', async () => {
     const admin = await createTestUser('ADMIN');
     const executor = await createExecutorAssignedTo(admin.user);
     const issuedQty = 100;
     const { eventId, eventMaterialId, foodItemId } = await buildIssuedStock(admin.cookie, executor.cookie, issuedQty);
 
-    const returns = [];
-    for (let i = 0; i < 20; i++) {
-      const created = await createReturn(executor.cookie, eventId, eventMaterialId, 10, foodItemId);
-      expect(created.status).toBe(201);
-      returns.push(created.body.data.return.id);
-      createdReturnIds.push(created.body.data.return.id);
-    }
+    const created = await createReturn(executor.cookie, eventId, eventMaterialId, 50, foodItemId);
+    expect(created.status).toBe(201);
+    const returnId = created.body.data.return.id as string;
+    createdReturnIds.push(returnId);
 
-    const results = await Promise.allSettled(returns.map((rid) => acceptReturn(admin.cookie, rid)));
-    const statuses = results.map((r) => (r.status === 'fulfilled' ? (r.value as { status: number }).status : 'rejected'));
-    const successes = statuses.filter((s) => s === 200).length;
+    const results = await Promise.allSettled(
+      Array.from({ length: 10 }, () => acceptReturn(admin.cookie, returnId)),
+    );
+    const fulfilled = results.filter((r): r is PromiseFulfilledResult<request.Response> => r.status === 'fulfilled');
+    const successes = fulfilled.filter((r) => r.value.status === 200).length;
+    const conflicts = fulfilled.filter((r) => r.value.status === 409).length;
 
-    // Invariant: no over-return — total accepted can never exceed issued (100).
-    expect(successes * 10).toBeLessThanOrEqual(100);
-
-    const stock = await getStock(foodItemId);
-    expect(stock).toBeGreaterThanOrEqual(0); // never negative
-    expect(stock).toBe(successes * 10); // each success adds exactly 10
+    expect(successes).toBe(1);
+    expect(successes + conflicts).toBe(10);
+    expect(await getStock(foodItemId)).toBe(50);
 
     const returnCount = await ledgerCountByType(foodItemId, 'RETURN');
-    expect(returnCount).toBe(successes); // one RETURN ledger row per successful accept
-
-    // Reconciliation: 0 (after issue) + successes * 10 = stock
-    expect(stock).toBe(successes * 10);
+    expect(returnCount).toBe(1);
   });
 });
 

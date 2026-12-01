@@ -28,10 +28,23 @@ export function useRealtimeNotifications() {
     void loadUnread();
 
     const listeners = {
+      onConnect() {
+        if (cancelled) return;
+        setIsLive(true);
+        void loadUnread();
+      },
+      onDisconnect() {
+        if (cancelled) return;
+        setIsLive(false);
+      },
       onNew(payload: NotificationPayload) {
         if (cancelled) return;
         setIsLive(true);
         setLastNotification(payload);
+      },
+      onUnread(count: number) {
+        if (cancelled) return;
+        setUnreadCount(count);
       },
       onStockAlert(payload: { title: string; detail: string; severity: string }) {
         if (cancelled) return;
@@ -42,9 +55,25 @@ export function useRealtimeNotifications() {
       },
     };
 
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void loadUnread();
+      }
+    };
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    const pollTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadUnread();
+      }
+    }, 30_000);
+
     connectRealtimeSocket(listeners);
     return () => {
       cancelled = true;
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.clearInterval(pollTimer);
       disconnectRealtimeSocket(listeners);
     };
   }, []);

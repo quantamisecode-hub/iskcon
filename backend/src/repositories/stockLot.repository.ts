@@ -37,7 +37,12 @@ export const stockLotRepository = {
         where: input.where,
         skip: input.skip,
         take: input.take,
-        orderBy: input.orderBy ?? [{ receivedDate: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+        orderBy: input.orderBy ?? [
+          { consumptionPriority: 'asc' },
+          { receivedDate: 'desc' },
+          { createdAt: 'desc' },
+          { id: 'desc' },
+        ],
         include: stockLotInclude,
       }),
       prisma.stockLot.count({ where: input.where }),

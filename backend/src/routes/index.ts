@@ -36,26 +36,26 @@ const staffOnly = [authenticate, requireRole(ROLES.ADMIN, ROLES.EXECUTOR)];
 
 apiV1Router.use(healthRouter);
 apiV1Router.use('/auth', authRouter);
-apiV1Router.use('/users', ...staffOnly, userRouter);
-apiV1Router.use('/assignments', ...staffOnly, assignmentRouter);
-apiV1Router.use('/categories', ...staffOnly, categoryRouter);
-apiV1Router.use('/units', ...staffOnly, unitRouter);
-apiV1Router.use('/vendors', ...staffOnly, vendorRouter);
-apiV1Router.use('/food-items', ...staffOnly, foodItemRouter);
-// Event and calendar routers enforce the create/view subset per route.
+apiV1Router.use('/users', userRouter);
+apiV1Router.use('/assignments', assignmentRouter);
+apiV1Router.use('/categories', categoryRouter);
+apiV1Router.use('/units', unitRouter);
+apiV1Router.use('/vendors', vendorRouter);
+apiV1Router.use('/food-items', foodItemRouter);
+// Event and calendar routers enforce permissions & scope per route.
 apiV1Router.use('/events', eventRouter);
 apiV1Router.use('/event-dishes', eventMaterialRouter);
-apiV1Router.use('/dishes', ...staffOnly, dishRouter);
+apiV1Router.use('/dishes', dishRouter);
 apiV1Router.use('/calendar', calendarRouter);
-apiV1Router.use('/dashboard', ...staffOnly, dashboardRouter);
-apiV1Router.use('/ledger', ...staffOnly, ledgerRouter);
-apiV1Router.use('/material-requests', ...staffOnly, materialRequestRouter);
-apiV1Router.use('/returns', ...staffOnly, materialReturnRouter);
-apiV1Router.use('/notifications', ...staffOnly, notificationRouter);
-// FIFO lot-based inventory read APIs (all ADMIN-only at the router layer).
-apiV1Router.use('/stock-lots', ...staffOnly, stockLotRouter);
-apiV1Router.use('/fifo', ...staffOnly, fifoRouter);
-apiV1Router.use('/inventory', ...staffOnly, inventoryRouter);
+apiV1Router.use('/dashboard', dashboardRouter);
+apiV1Router.use('/ledger', ledgerRouter);
+apiV1Router.use('/material-requests', materialRequestRouter);
+apiV1Router.use('/returns', materialReturnRouter);
+apiV1Router.use('/notifications', notificationRouter);
+// FIFO lot-based inventory read/update APIs (permission-gated per route).
+apiV1Router.use('/stock-lots', stockLotRouter);
+apiV1Router.use('/fifo', fifoRouter);
+apiV1Router.use('/inventory', inventoryRouter);
 // ADMIN-only financial classification, event expenses and P&L-style reporting.
 apiV1Router.use('/event-expenses', ...staffOnly, eventExpenseRouter);
 apiV1Router.use('/financial', ...staffOnly, financialRouter);

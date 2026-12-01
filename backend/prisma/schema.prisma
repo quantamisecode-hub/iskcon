@@ -83,8 +83,10 @@ model User {
   eventsVerified    Event[] @relation("EventVerifier")
   returnsRequested  MaterialReturn[] @relation("ReturnRequester")
   stockLotsCreated  StockLot[]       @relation("StockLotCreator")
+  stockLotsApproved StockLot[]       @relation("StockLotApprover")
   allocationsCreated StockAllocation[] @relation("StockAllocationCreator")
   returnsAdmin      MaterialReturn[] @relation("ReturnAdmin")
+  returnsReviewed   MaterialReturn[] @relation("ReturnReviewer")
   returnTimeline    MaterialReturnTimeline[]
   eventExpenses     EventExpense[] @relation("EventExpenseCreator")
   permissions       UserPermission[]
@@ -277,20 +279,26 @@ model InventoryTransaction {
   /// requests with the same key return the existing result instead of
   /// re-applying the movement. Globally unique (UUIDs make collisions
   /// practically impossible).
-  idempotencyKey String?   @unique
-  transactionType String    // STOCK_IN, STOCK_OUT, ADJUSTMENT, RETURN
-  quantity       Decimal   @db.Decimal(12, 3)
-  balanceBefore  Decimal   @db.Decimal(12, 3)
-  balanceAfter   Decimal   @db.Decimal(12, 3)
-  unitCost       Decimal?  @db.Decimal(12, 2)
-  totalCost      Decimal?  @db.Decimal(14, 2)
-  stockLotId     String?   @db.Char(36)
-  referenceType  String?   // e.g. STOCK_IN, STOCK_OUT, etc.
-  referenceId    String?   // ID of the originating record
-  performedBy    String?   // user ID who performed the action
-  vendorId       String?   @db.Char(36)
-  remarks        String?
-  createdAt      DateTime  @default(now())
+  idempotencyKey    String?   @unique
+  transactionType   String    // STOCK_IN, STOCK_OUT, ADJUSTMENT, RETURN, RETURN_REQUEST, RETURN_REJECTED
+  quantity          Decimal   @db.Decimal(12, 3)
+  balanceBefore     Decimal   @db.Decimal(12, 3)
+  balanceAfter      Decimal   @db.Decimal(12, 3)
+  unitCost          Decimal?  @db.Decimal(12, 2)
+  totalCost         Decimal?  @db.Decimal(14, 2)
+  stockLotId        String?   @db.Char(36)
+  sourceBatchNumber String?   @db.VarChar(50)
+  eventId           String?   @db.Char(36)
+  issuedQty         Decimal?  @db.Decimal(12, 3)
+  returnedQty       Decimal?  @db.Decimal(12, 3)
+  approvedQty       Decimal?  @db.Decimal(12, 3)
+  referenceType     String?   // e.g. STOCK_IN, STOCK_OUT, MATERIAL_RETURN, etc.
+  referenceId       String?   // ID of the originating record
+  performedBy       String?   // user ID who performed the action
+  approvedBy        String?   // user ID who approved/rejected (for returns)
+  vendorId          String?   @db.Char(36)
+  remarks           String?
+  createdAt         DateTime  @default(now())
 
   foodItem FoodItem @relation(fields: [foodItemId], references: [id], onDelete: Cascade)
   vendor   Vendor?  @relation(fields: [vendorId], references: [id], onDelete: SetNull)
@@ -299,50 +307,69 @@ model InventoryTransaction {
   @@index([foodItemId])
   @@index([transactionType])
   @@index([vendorId])
+  @@index([eventId])
   @@index([createdAt])
   @@index([stockLotId])
 }
 
-/// FIFO lot number allocator. Lot numbers are generated server-side.
+/// Lot number allocator. Lot numbers are generated server-side.
 model StockLotCodeCounter {
   year       Int @id
   lastNumber Int @default(0)
 }
 
-/// One acquisition of a food item. FIFO consumes these oldest-first.
+/// One acquisition or approved-return batch of a food item.
+/// Consumption prioritizes returned stock (consumptionPriority = 0) before
+/// regular stock (consumptionPriority = 1), and applies LIFO within each group.
 model StockLot {
-  id                String    @id @default(uuid()) @db.Char(36)
-  lotNumber         String    @unique @db.VarChar(50)
-  foodItemId        String    @db.Char(36)
-  vendorId          String?   @db.Char(36)
+  id                         String     @id @default(uuid()) @db.Char(36)
+  lotNumber                  String     @unique @db.VarChar(50)
+  foodItemId                 String     @db.Char(36)
+  vendorId                   String?    @db.Char(36)
   /// Financial classification inherited from Stock Inward. NULL = legacy/unclassified.
-  stockType         StockType?
+  stockType                  StockType?
   /// Donor credited for CHARITY stock; NULL for EXPENSE and legacy lots.
-  donorName         String?   @db.VarChar(200)
+  donorName                  String?    @db.VarChar(200)
+  /// 0 = approved returned stock (consumed first); 1 = regular purchase/opening stock.
+  consumptionPriority        Int        @default(1)
+  isReturnedStock            Boolean    @default(false)
+  /// Lineage fields for returned stock batches (original cost preservation).
+  originalLotId              String?    @db.Char(36)
+  originalIssueTransactionId String?    @db.Char(36)
+  returnTransactionId        String?    @db.Char(36)
+  materialReturnId           String?    @db.Char(36)
+  approvedById               String?    @db.Char(36)
+  approvedAt                 DateTime?
   /// Null for legacy opening balance where no purchase date is known.
-  purchaseDate      DateTime? @db.Date
-  receivedDate      DateTime  @db.Date
-  quantityReceived  Decimal   @db.Decimal(12, 3)
-  quantityRemaining Decimal   @db.Decimal(12, 3)
+  purchaseDate               DateTime?  @db.Date
+  receivedDate               DateTime   @db.Date
+  quantityReceived           Decimal    @db.Decimal(12, 3)
+  quantityRemaining          Decimal    @db.Decimal(12, 3)
   /// Null means the original cost is unknown (opening balance).
-  unitCost          Decimal?  @db.Decimal(12, 2)
-  totalCost         Decimal?  @db.Decimal(14, 2)
+  unitCost                   Decimal?   @db.Decimal(12, 2)
+  totalCost                  Decimal?   @db.Decimal(14, 2)
   /// AVAILABLE | PARTIALLY_CONSUMED | CONSUMED | CANCELLED
-  status            String    @db.VarChar(30)
-  /// STOCK_IN | OPENING_BALANCE | RETURN
-  referenceType     String?   @db.VarChar(40)
-  referenceId       String?   @db.Char(36)
-  createdBy         String?   @db.Char(36)
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
+  status                     String     @db.VarChar(30)
+  /// STOCK_IN | OPENING_BALANCE | MATERIAL_RETURN
+  referenceType              String?    @db.VarChar(40)
+  referenceId                String?    @db.Char(36)
+  createdBy                  String?    @db.Char(36)
+  createdAt                  DateTime   @default(now())
+  updatedAt                  DateTime   @updatedAt
 
-  foodItem FoodItem @relation(fields: [foodItemId], references: [id], onDelete: Restrict)
-  vendor   Vendor?  @relation(fields: [vendorId], references: [id], onDelete: SetNull)
-  creator  User?    @relation("StockLotCreator", fields: [createdBy], references: [id], onDelete: SetNull)
-  allocations       StockAllocation[]
-  transactions      InventoryTransaction[]
+  foodItem     FoodItem  @relation(fields: [foodItemId], references: [id], onDelete: Restrict)
+  vendor       Vendor?   @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  creator      User?     @relation("StockLotCreator", fields: [createdBy], references: [id], onDelete: SetNull)
+  approver     User?     @relation("StockLotApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  originalLot  StockLot? @relation("ReturnedFromLot", fields: [originalLotId], references: [id], onDelete: SetNull)
+  returnedLots StockLot[] @relation("ReturnedFromLot")
+  allocations  StockAllocation[]
+  transactions InventoryTransaction[]
 
   @@index([foodItemId, status, receivedDate, createdAt], name: "StockLot_fifo_idx")
+  @@index([foodItemId, status, consumptionPriority, receivedDate, createdAt], name: "StockLot_consumption_idx")
+  @@index([originalLotId])
+  @@index([materialReturnId])
   @@index([vendorId])
   @@index([status])
   @@index([stockType])
@@ -778,27 +805,33 @@ model MaterialReturnCodeCounter {
 /// A submitted return of physically-issued material back to inventory.
 /// Scoped to the event + the executor who received the issue.
 model MaterialReturn {
-  id           String               @id @default(uuid()) @db.Char(36)
-  returnCode   String               @unique @db.VarChar(30)
-  eventId      String               @db.Char(36)
-  requesterId  String               @db.Char(36)
+  id                  String               @id @default(uuid()) @db.Char(36)
+  returnCode          String               @unique @db.VarChar(30)
+  eventId             String               @db.Char(36)
+  requesterId         String               @db.Char(36)
   /// Derived at creation from the event — never trusted from the client.
-  adminId      String               @db.Char(36)
-  status       MaterialReturnStatus @default(PENDING_ADMIN_REVIEW)
+  adminId             String               @db.Char(36)
+  reviewedById        String?              @db.Char(36)
+  status              MaterialReturnStatus @default(PENDING_ADMIN_REVIEW)
   /// Optional picklist reason (EVENT_CANCELLED, EXTRA_MATERIAL, ...).
-  reason       String?              @db.VarChar(50)
+  reason              String?              @db.VarChar(50)
   /// Free-text note. Mandatory server-side when reason = OTHER.
-  reasonNote   String?              @db.Text
-  notes        String?              @db.Text
-  requestedAt  DateTime             @default(now())
-  reviewedAt   DateTime?
-  completedAt  DateTime?
-  createdAt    DateTime             @default(now())
-  updatedAt    DateTime             @updatedAt
+  reasonNote          String?              @db.Text
+  notes               String?              @db.Text
+  rejectionReason     String?              @db.Text
+  adminRemarks        String?              @db.Text
+  totalEstimatedValue Decimal?             @db.Decimal(14, 2)
+  totalApprovedValue  Decimal?             @db.Decimal(14, 2)
+  requestedAt         DateTime             @default(now())
+  reviewedAt          DateTime?
+  completedAt         DateTime?
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
 
   event     Event                  @relation(fields: [eventId], references: [id], onDelete: Cascade)
   requester User                   @relation("ReturnRequester", fields: [requesterId], references: [id], onDelete: Restrict)
   admin     User                   @relation("ReturnAdmin", fields: [adminId], references: [id], onDelete: Restrict)
+  reviewer  User?                  @relation("ReturnReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
   items     MaterialReturnItem[]
   timeline  MaterialReturnTimeline[]
 
@@ -815,18 +848,24 @@ model MaterialReturn {
 /// returnable figure is always recomputed from issue + accepted-return history
 /// inside the accepting transaction (over-return guard).
 model MaterialReturnItem {
-  id                       String   @id @default(uuid()) @db.Char(36)
-  returnId                 String   @db.Char(36)
-  foodItemId               String   @db.Char(36)
-  unitId                   String   @db.Char(36)
-  issuedQuantity           Decimal  @default(0) @db.Decimal(12, 3) /// snapshot at submit
-  previouslyReturnedQuantity Decimal @default(0) @db.Decimal(12, 3) /// snapshot at submit
-  requestedReturnQuantity  Decimal  @db.Decimal(12, 3)
-  acceptedReturnQuantity   Decimal  @default(0) @db.Decimal(12, 3)
-  rejectedReturnQuantity   Decimal  @default(0) @db.Decimal(12, 3)
-  reason                   String?  @db.VarChar(50)
-  createdAt                DateTime @default(now())
-  updatedAt                DateTime @updatedAt
+  id                         String   @id @default(uuid()) @db.Char(36)
+  returnId                   String   @db.Char(36)
+  foodItemId                 String   @db.Char(36)
+  unitId                     String   @db.Char(36)
+  issuedQuantity             Decimal  @default(0) @db.Decimal(12, 3) /// snapshot at submit
+  consumedQuantity           Decimal  @default(0) @db.Decimal(12, 3) /// snapshot at submit
+  previouslyReturnedQuantity Decimal  @default(0) @db.Decimal(12, 3) /// snapshot at submit
+  requestedReturnQuantity    Decimal  @db.Decimal(12, 3)
+  acceptedReturnQuantity     Decimal  @default(0) @db.Decimal(12, 3)
+  rejectedReturnQuantity     Decimal  @default(0) @db.Decimal(12, 3)
+  originalUnitCost           Decimal? @db.Decimal(12, 2)
+  estimatedReturnValue       Decimal? @db.Decimal(14, 2)
+  approvedReturnValue        Decimal? @db.Decimal(14, 2)
+  originalLotId              String?  @db.Char(36)
+  originalIssueTransactionId String?  @db.Char(36)
+  reason                     String?  @db.VarChar(50)
+  createdAt                  DateTime @default(now())
+  updatedAt                  DateTime @updatedAt
 
   return   MaterialReturn @relation(fields: [returnId], references: [id], onDelete: Cascade)
   foodItem FoodItem       @relation(fields: [foodItemId], references: [id], onDelete: Restrict)

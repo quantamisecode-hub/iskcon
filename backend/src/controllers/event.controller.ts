@@ -92,6 +92,7 @@ export const eventController = {
         servingType?: string | null;
         contactPerson?: string | null;
         mobileNumber?: string | null;
+        eventCreatorId?: string | null;
       };
       const result = await eventService.update(actor, id, body, {
         ipAddress: req.ip,
@@ -201,6 +202,22 @@ export const eventController = {
       const { id } = res.locals['validatedParams'] as { id: string };
       const result = await eventService.materialSummary(actor, id);
       sendSuccess(res, result, 'Event material summary retrieved');
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  /** POST /events/:id/issue-materials — ADMIN directly issues inventory for an event. */
+  async issueMaterials(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const actor = getAuthenticatedUser(req);
+      const { id } = res.locals['validatedParams'] as { id: string };
+      const body = req.body as { items: Array<{ foodItemId: string; quantity: number }>; notes?: string | null };
+      const result = await eventService.issueMaterials(actor, id, body, {
+        ipAddress: req.ip,
+        userAgent: req.headers['user-agent'],
+      });
+      sendSuccess(res, result, 'Materials issued to event');
     } catch (error) {
       next(error);
     }

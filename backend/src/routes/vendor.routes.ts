@@ -1,7 +1,8 @@
 import { Router, type Request, type Response } from 'express';
 import { vendorService } from '../services/vendor.service.js';
 import { vendorSchema, vendorUpdateSchema } from '../validators/vendor.validator.js';
-import { authenticate, requireRole, getAuthenticatedUser } from '../middleware/auth.middleware.js';
+import { authenticate, getAuthenticatedUser } from '../middleware/auth.middleware.js';
+import { requirePermission, requireRoleOrPermission } from '../middleware/permission.middleware.js';
 import { ROLES } from '../constants/roles.js';
 import { requireVendorAdmin } from '../policies/vendor.policy.js';
 import { sendRouteError } from '../middleware/routeError.js';
@@ -9,9 +10,13 @@ import { sendSuccess } from '../utils/apiResponse.js';
 
 const vendorRouter = Router();
 
-// Vendors are master data with supplier/payment information — ADMIN only,
-// including reads (same policy as category.routes.ts).
-const adminOnly = [authenticate, requireRole(ROLES.ADMIN)];
+const canReadVendors = [
+  authenticate,
+  requireRoleOrPermission([ROLES.ADMIN], ['vendors:read', 'vendors:create', 'vendors:update', 'vendors:delete', 'inventory:create', 'inventory:update']),
+];
+const canCreateVendor = [authenticate, requirePermission('vendors:create')];
+const canUpdateVendor = [authenticate, requirePermission('vendors:update')];
+const canDeleteVendor = [authenticate, requirePermission('vendors:delete')];
 
 const badRequest = (res: Response, message: string): void => {
   res.status(400).json({ success: false, error: { code: 'VALIDATION_ERROR', message } });
@@ -32,10 +37,9 @@ const normalizeBody = (body: unknown): unknown => {
   return cleaned;
 };
 
-vendorRouter.get('/', adminOnly, async (req: Request, res: Response) => {
+vendorRouter.get('/', canReadVendors, async (req: Request, res: Response) => {
   try {
     const actor = getAuthenticatedUser(req);
-    requireVendorAdmin(actor);
 
     const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize) || 20));
     const page = Math.max(1, Number(req.query.page) || 1);
@@ -52,10 +56,10 @@ vendorRouter.get('/', adminOnly, async (req: Request, res: Response) => {
 
 // NOTE: '/audit' must be registered before '/:id' so Express does not treat
 // 'audit' as a vendor id.
-vendorRouter.get('/audit', adminOnly, async (req: Request, res: Response) => {
+vendorRouter.get('/audit', canReadVendors, async (req: Request, res: Response) => {
   try {
     const actor = getAuthenticatedUser(req);
-    requireVendorAdmin(actor);
+    requireVendorAdmin(actor, 'vendors:read');
     const result = await vendorService.getAuditHistory(actor);
     sendSuccess(res, result, 'Vendor audit history retrieved');
   } catch (error: unknown) {
@@ -63,10 +67,10 @@ vendorRouter.get('/audit', adminOnly, async (req: Request, res: Response) => {
   }
 });
 
-vendorRouter.get('/:id/audit', adminOnly, async (req: Request, res: Response) => {
+vendorRouter.get('/:id/audit', canReadVendors, async (req: Request, res: Response) => {
   try {
     const actor = getAuthenticatedUser(req);
-    requireVendorAdmin(actor);
+    requireVendorAdmin(actor, 'vendors:read');
     const id = String(req.params.id ?? '').trim();
     const result = await vendorService.getAuditHistory(actor, id);
     sendSuccess(res, result, 'Vendor audit history retrieved');
@@ -75,10 +79,10 @@ vendorRouter.get('/:id/audit', adminOnly, async (req: Request, res: Response) =>
   }
 });
 
-vendorRouter.post('/:id/activate', adminOnly, async (req: Request, res: Response) => {
+vendorRouter.post('/:id/activate', canUpdateVendor, async (req: Request, res: Response) => {
   try {
     const actor = getAuthenticatedUser(req);
-    requireVendorAdmin(actor);
+    requireVendorAdmin(actor, 'vendors:update');
     const id = String(req.params.id ?? '').trim();
     const result = await vendorService.activate(actor, id, {
       ipAddress: req.ip,
@@ -90,10 +94,10 @@ vendorRouter.post('/:id/activate', adminOnly, async (req: Request, res: Response
   }
 });
 
-vendorRouter.post('/:id/deactivate', adminOnly, async (req: Request, res: Response) => {
+vendorRouter.post('/:id/deactivate', canUpdateVendor, async (req: Request, res: Response) => {
   try {
     const actor = getAuthenticatedUser(req);
-    requireVendorAdmin(actor);
+    requireVendorAdmin(actor, 'vendors:update');
     const id = String(req.params.id ?? '').trim();
     const result = await vendorService.deactivate(actor, id, {
       ipAddress: req.ip,
@@ -105,10 +109,10 @@ vendorRouter.post('/:id/deactivate', adminOnly, async (req: Request, res: Respon
   }
 });
 
-vendorRouter.get('/:id', adminOnly, async (req: Request, res: Response) => {
+vendorRouter.get('/:id', canReadVendors, async (req: Request, res: Response) => {
   try {
     const actor = getAuthenticatedUser(req);
-    requireVendorAdmin(actor);
+    requireVendorAdmin(actor, 'vendors:read');
     const id = String(req.params.id ?? '').trim();
     const result = await vendorService.getById(actor, id);
     sendSuccess(res, result, 'Vendor retrieved');
@@ -117,10 +121,10 @@ vendorRouter.get('/:id', adminOnly, async (req: Request, res: Response) => {
   }
 });
 
-vendorRouter.post('/', adminOnly, async (req: Request, res: Response) => {
+vendorRouter.post('/', canCreateVendor, async (req: Request, res: Response) => {
   try {
     const actor = getAuthenticatedUser(req);
-    requireVendorAdmin(actor);
+    requireVendorAdmin(actor, 'vendors:create');
     const parsed = vendorSchema.safeParse(normalizeBody(req.body));
     if (!parsed.success) return badRequest(res, validationMessage(parsed.error));
     const result = await vendorService.create(actor, parsed.data, {
@@ -133,10 +137,10 @@ vendorRouter.post('/', adminOnly, async (req: Request, res: Response) => {
   }
 });
 
-vendorRouter.patch('/:id', adminOnly, async (req: Request, res: Response) => {
+vendorRouter.patch('/:id', canUpdateVendor, async (req: Request, res: Response) => {
   try {
     const actor = getAuthenticatedUser(req);
-    requireVendorAdmin(actor);
+    requireVendorAdmin(actor, 'vendors:update');
     const id = String(req.params.id ?? '').trim();
     const parsed = vendorUpdateSchema.safeParse(normalizeBody(req.body));
     if (!parsed.success) return badRequest(res, validationMessage(parsed.error));
@@ -150,10 +154,10 @@ vendorRouter.patch('/:id', adminOnly, async (req: Request, res: Response) => {
   }
 });
 
-vendorRouter.delete('/:id', adminOnly, async (req: Request, res: Response) => {
+vendorRouter.delete('/:id', canDeleteVendor, async (req: Request, res: Response) => {
   try {
     const actor = getAuthenticatedUser(req);
-    requireVendorAdmin(actor);
+    requireVendorAdmin(actor, 'vendors:delete');
     const id = String(req.params.id ?? '').trim();
     await vendorService.delete(id, actor, {
       ipAddress: req.ip,

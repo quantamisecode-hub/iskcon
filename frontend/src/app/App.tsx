@@ -55,21 +55,21 @@ export function App() {
               </ProtectedRoute>
             }
           >
-            {/* Event viewing/creation is available to ADMIN, EXECUTOR and EVENT_CREATOR. */}
-            <Route path="/dashboard" element={<RoleGuard allowedRoles={['ADMIN', 'EXECUTOR']}><DashboardPage /></RoleGuard>} />
-            <Route path="/calendar" element={<RoleGuard allowedRoles={['ADMIN', 'EXECUTOR', 'EVENT_CREATOR']}><CalendarPage /></RoleGuard>} />
+            {/* Dashboards — ADMIN, EXECUTOR, and EVENT_CREATOR each get their tailored dashboard. */}
+            <Route path="/dashboard" element={<RoleGuard allowedRoles={['ADMIN', 'EXECUTOR', 'EVENT_CREATOR']}><DashboardPage /></RoleGuard>} />
+            <Route path="/calendar" element={<RoleGuard requiredPermission={['events:read', 'events:create', 'events:update', 'events:delete']}><CalendarPage /></RoleGuard>} />
 
             {/* Events */}
-            <Route path="/events" element={<RoleGuard allowedRoles={['ADMIN', 'EXECUTOR', 'EVENT_CREATOR']}><EventsListPage /></RoleGuard>} />
+            <Route path="/events" element={<RoleGuard requiredPermission={['events:read', 'events:create', 'events:update', 'events:delete']}><EventsListPage /></RoleGuard>} />
             <Route path="/events/calendar" element={<Navigate to="/calendar" replace />} />
-            <Route path="/events/new" element={<RoleGuard allowedRoles={['ADMIN', 'EVENT_CREATOR']}><EventNewPage /></RoleGuard>} />
-            <Route path="/events/:id" element={<RoleGuard allowedRoles={['ADMIN', 'EXECUTOR', 'EVENT_CREATOR']}><EventDetailPage /></RoleGuard>} />
+            <Route path="/events/new" element={<RoleGuard requiredPermission="events:create"><EventNewPage /></RoleGuard>} />
+            <Route path="/events/:id" element={<RoleGuard requiredPermission={['events:read', 'events:create', 'events:update', 'events:delete']}><EventDetailPage /></RoleGuard>} />
 
-            {/* Dishes — Dish Master is ADMIN-only */}
+            {/* Dishes — ADMIN or users granted dish permissions */}
             <Route
               path="/dishes"
               element={
-                <RoleGuard allowedRoles={['ADMIN']}>
+                <RoleGuard requiredPermission={['dishes:read', 'dishes:create', 'dishes:update', 'dishes:delete']}>
                   <DishesPage />
                 </RoleGuard>
               }
@@ -77,17 +77,17 @@ export function App() {
             <Route
               path="/dishes/:id"
               element={
-                <RoleGuard allowedRoles={['ADMIN']}>
+                <RoleGuard requiredPermission={['dishes:read', 'dishes:create', 'dishes:update', 'dishes:delete']}>
                   <DishDetailPage />
                 </RoleGuard>
               }
             />
 
-            {/* Inventory — ADMIN only */}
+            {/* Inventory — permission-gated */}
             <Route
               path="/inventory"
               element={
-                <RoleGuard allowedRoles={['ADMIN']}>
+                <RoleGuard requiredPermission={['inventory:read', 'inventory:create', 'inventory:update', 'inventory:delete']}>
                   <InventoryPage />
                 </RoleGuard>
               }
@@ -95,7 +95,7 @@ export function App() {
             <Route
               path="/inventory/stock"
               element={
-                <RoleGuard allowedRoles={['ADMIN']}>
+                <RoleGuard requiredPermission={['inventory:read', 'inventory:create', 'inventory:update', 'inventory:delete']}>
                   <InventoryPage />
                 </RoleGuard>
               }
@@ -104,7 +104,7 @@ export function App() {
             <Route
               path="/inventory/items"
               element={
-                <RoleGuard allowedRoles={['ADMIN']}>
+                <RoleGuard requiredPermission={['inventory:read', 'inventory:create', 'inventory:update', 'inventory:delete']}>
                   <FoodItemsPage />
                 </RoleGuard>
               }
@@ -112,7 +112,7 @@ export function App() {
             <Route
               path="/inventory/food-items"
               element={
-                <RoleGuard allowedRoles={['ADMIN']}>
+                <RoleGuard requiredPermission={['inventory:read', 'inventory:create', 'inventory:update', 'inventory:delete']}>
                   <FoodItemsPage />
                 </RoleGuard>
               }
@@ -120,7 +120,7 @@ export function App() {
             <Route
               path="/inventory/food-items/:id"
               element={
-                <RoleGuard allowedRoles={['ADMIN']}>
+                <RoleGuard requiredPermission={['inventory:read', 'inventory:create', 'inventory:update', 'inventory:delete']}>
                   <FoodItemDetailPage />
                 </RoleGuard>
               }
@@ -128,7 +128,7 @@ export function App() {
             <Route
               path="/inventory/items/:id"
               element={
-                <RoleGuard allowedRoles={['ADMIN']}>
+                <RoleGuard requiredPermission={['inventory:read', 'inventory:create', 'inventory:update', 'inventory:delete']}>
                   <FoodItemDetailPage />
                 </RoleGuard>
               }
@@ -136,7 +136,7 @@ export function App() {
             <Route
               path="/inventory/categories"
               element={
-                <RoleGuard allowedRoles={['ADMIN']}>
+                <RoleGuard requiredPermission={['inventory:read', 'inventory:create', 'inventory:update', 'inventory:delete']}>
                   <CategoriesPage />
                 </RoleGuard>
               }
@@ -144,7 +144,7 @@ export function App() {
             <Route
               path="/inventory/units"
               element={
-                <RoleGuard allowedRoles={['ADMIN']}>
+                <RoleGuard requiredPermission={['inventory:read', 'inventory:create', 'inventory:update', 'inventory:delete']}>
                   <UnitsPage />
                 </RoleGuard>
               }
@@ -152,27 +152,41 @@ export function App() {
             <Route
               path="/inventory/ledger"
               element={
-                <RoleGuard allowedRoles={['ADMIN']}>
+                <RoleGuard requiredPermission="inventory:read">
                   <LedgerPage />
                 </RoleGuard>
               }
             />
 
-            {/* Material Requests — staff only; EVENT_CREATOR has no request access. */}
-            <Route path="/requests" element={<RoleGuard allowedRoles={['ADMIN', 'EXECUTOR']}><RequestsPage /></RoleGuard>} />
-            <Route path="/requests/:id" element={<RoleGuard allowedRoles={['ADMIN', 'EXECUTOR']}><RequestDetailPage /></RoleGuard>} />
+            {/* Material Requests — permission-gated */}
+            <Route path="/requests" element={<RoleGuard requiredPermission={['requests:read', 'requests:create', 'requests:update', 'requests:delete']}><RequestsPage /></RoleGuard>} />
+            <Route path="/requests/:id" element={<RoleGuard requiredPermission={['requests:read', 'requests:create', 'requests:update', 'requests:delete']}><RequestDetailPage /></RoleGuard>} />
 
-            {/* Material Returns — staff only. */}
-            <Route path="/returns" element={<RoleGuard allowedRoles={['ADMIN', 'EXECUTOR']}><ReturnsPage /></RoleGuard>} />
-            <Route path="/returns/:id" element={<RoleGuard allowedRoles={['ADMIN', 'EXECUTOR']}><ReturnDetailPage /></RoleGuard>} />
+            {/* Material Returns — permission-gated for Admin, Executor & Event Creator. */}
+            <Route
+              path="/returns"
+              element={
+                <RoleGuard requiredPermission={['returns:view_all', 'returns:view_own', 'returns:report']}>
+                  <ReturnsPage />
+                </RoleGuard>
+              }
+            />
+            <Route
+              path="/returns/:id"
+              element={
+                <RoleGuard requiredPermission={['returns:view_all', 'returns:view_own']}>
+                  <ReturnDetailPage />
+                </RoleGuard>
+              }
+            />
 
-            <Route path="/notifications" element={<RoleGuard allowedRoles={['ADMIN', 'EXECUTOR']}><NotificationsPage /></RoleGuard>} />
+            <Route path="/notifications" element={<RoleGuard allowedRoles={['ADMIN', 'EXECUTOR', 'EVENT_CREATOR']}><NotificationsPage /></RoleGuard>} />
 
-            {/* Users — ADMIN only */}
+            {/* Users — permission-gated */}
             <Route
               path="/users"
               element={
-                <RoleGuard allowedRoles={['ADMIN']}>
+                <RoleGuard requiredPermission={['users:read', 'users:create', 'users:update', 'users:delete']}>
                   <UsersPage />
                 </RoleGuard>
               }
@@ -180,17 +194,17 @@ export function App() {
             <Route
               path="/users/:id"
               element={
-                <RoleGuard allowedRoles={['ADMIN']}>
+                <RoleGuard requiredPermission={['users:read', 'users:create', 'users:update', 'users:delete']}>
                   <UserDetailPage />
                 </RoleGuard>
               }
             />
 
-            {/* Vendors — ADMIN only (including direct URLs for create/edit/detail) */}
+            {/* Vendors — permission-gated (including direct URLs for create/edit/detail) */}
             <Route
               path="/vendors"
               element={
-                <RoleGuard allowedRoles={['ADMIN']}>
+                <RoleGuard requiredPermission={['vendors:read', 'vendors:create', 'vendors:update', 'vendors:delete']}>
                   <VendorsPage />
                 </RoleGuard>
               }
@@ -199,7 +213,7 @@ export function App() {
             <Route
               path="/vendors/new"
               element={
-                <RoleGuard allowedRoles={['ADMIN']}>
+                <RoleGuard requiredPermission="vendors:create">
                   <VendorsPage />
                 </RoleGuard>
               }
@@ -207,7 +221,7 @@ export function App() {
             <Route
               path="/vendors/:id/edit"
               element={
-                <RoleGuard allowedRoles={['ADMIN']}>
+                <RoleGuard requiredPermission="vendors:update">
                   <VendorsPage />
                 </RoleGuard>
               }
@@ -215,7 +229,7 @@ export function App() {
             <Route
               path="/vendors/:id"
               element={
-                <RoleGuard allowedRoles={['ADMIN']}>
+                <RoleGuard requiredPermission={['vendors:read', 'vendors:create', 'vendors:update', 'vendors:delete']}>
                   <VendorsPage />
                 </RoleGuard>
               }

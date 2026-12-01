@@ -13,7 +13,9 @@ import { maybeEmitStockAlert } from './foodItem.service.js';
 import { allocateStockFifo } from './fifoInventory.service.js';
 import { emitMaterialRequest, emitNotification, SOCKET_EVENT } from '../lib/socket.js';
 import { transactionWithRetry } from '../lib/dbRetry.js';
+import { hasAnyUserPermission, hasUserPermission } from '../middleware/permission.middleware.js';
 import type { Actor } from './event.service.js';
+import type { AuthenticatedUser } from '../utils/safeUser.js';
 
 /**
  * MATERIAL REQUEST SERVICE (Phase 6 + Phase 7 issue workflow).
@@ -67,10 +69,18 @@ function badRequest(message: string): ApiError {
   return new ApiError({ statusCode: 400, code: ERROR_CODES.VALIDATION_ERROR, message });
 }
 
+function canCreateOrSubmitRequest(user: Actor): boolean {
+  if (user.role === 'ADMIN') return false;
+  return hasUserPermission(user as AuthenticatedUser, 'requests:create');
+}
+
 async function resolveEventScope(user: Actor): Promise<Prisma.EventWhereInput> {
   if (user.role === 'ADMIN') return { adminId: user.id };
+  if (user.role === 'EVENT_CREATOR') return { createdBy: user.id };
   const assignment = await assignmentRepository.findActiveByExecutor(user.id);
-  if (!assignment) return { adminId: '__unassigned__' };
+  if (!assignment) {
+    return { adminId: '__unassigned__' };
+  }
   return { OR: [{ adminId: assignment.adminId }, { createdBy: user.id }] };
 }
 
@@ -82,7 +92,9 @@ function isEventInScope(
   if (or) {
     return or.some((clause) => clause.adminId === event.adminId || clause.createdBy === event.createdBy);
   }
-  return (scope as { adminId?: string }).adminId === event.adminId;
+  const s = scope as { adminId?: string; createdBy?: string };
+  if (s.createdBy !== undefined) return s.createdBy === event.createdBy;
+  return s.adminId === event.adminId;
 }
 
 async function loadEventForActor(user: Actor, eventId: string) {
@@ -110,9 +122,16 @@ async function loadRequestForActor(user: Actor, requestId: string): Promise<Seri
     if (request.adminId !== user.id) throw forbidden('You do not have permission to access this material request.');
     return request;
   }
-  // EXECUTOR can only touch requests they raised themselves.
-  if (request.requestedById !== user.id) throw forbidden('You do not have permission to access this material request.');
-  return request;
+  if (request.requestedById === user.id) {
+    return request;
+  }
+  if (hasAnyUserPermission(user as AuthenticatedUser, ['requests:update', 'requests:delete', 'inventory:delete'])) {
+    const assignment = await assignmentRepository.findActiveByExecutor(user.id);
+    if (assignment && assignment.adminId === request.adminId) {
+      return request;
+    }
+  }
+  throw forbidden('You do not have permission to access this material request.');
 }
 
 async function appendTimeline(
@@ -150,9 +169,9 @@ export const materialRequestService = {
     },
     context: { ipAddress?: string; userAgent?: string },
   ) {
-    // Separation of duties: requests originate from an EXECUTOR only.
-    if (user.role !== 'EXECUTOR') {
-      throw forbidden('Only an executor can create a material request.');
+    // Separation of duties: requests originate from an EXECUTOR or explicitly granted requester.
+    if (!canCreateOrSubmitRequest(user)) {
+      throw forbidden('You do not have permission to create a material request.');
     }
 
     const event = await loadEventForActor(user, input.eventId);
@@ -306,8 +325,8 @@ export const materialRequestService = {
     },
     context: { ipAddress?: string; userAgent?: string },
   ) {
-    if (user.role !== 'EXECUTOR') {
-      throw forbidden('Only an executor can create an additional material request.');
+    if (!canCreateOrSubmitRequest(user)) {
+      throw forbidden('You do not have permission to create an additional material request.');
     }
 
     const event = await loadEventForActor(user, input.eventId);
@@ -523,8 +542,17 @@ export const materialRequestService = {
     },
   ) {
     const where: Prisma.MaterialRequestWhereInput = {};
-    if (user.role === 'ADMIN') where.adminId = user.id;
-    else where.requestedById = user.id;
+    if (user.role === 'ADMIN') {
+      where.adminId = user.id;
+    } else if (hasAnyUserPermission(user as AuthenticatedUser, ['requests:update', 'inventory:delete'])) {
+      const assignment = await assignmentRepository.findActiveByExecutor(user.id);
+      where.OR = [
+        { requestedById: user.id },
+        ...(assignment ? [{ adminId: assignment.adminId }] : []),
+      ];
+    } else {
+      where.requestedById = user.id;
+    }
     if (filters.status) where.status = filters.status as never;
     if (filters.eventId) where.eventId = filters.eventId;
     if (filters.search) {
@@ -553,7 +581,7 @@ export const materialRequestService = {
 
   async submit(user: Actor, requestId: string, context: { ipAddress?: string; userAgent?: string }) {
     const existing = await loadRequestForActor(user, requestId);
-    if (user.role !== 'EXECUTOR') throw forbidden('Only an executor can submit a material request.');
+    if (!canCreateOrSubmitRequest(user)) throw forbidden('You do not have permission to submit a material request.');
     if (existing.status !== 'DRAFT') throw conflict('Only draft requests can be submitted.');
     if (existing.requestedById !== user.id) throw forbidden('You can only submit your own requests.');
     if (existing.event.status === 'CANCELLED') {
@@ -618,7 +646,7 @@ export const materialRequestService = {
     if (!['DRAFT', 'PENDING_APPROVAL'].includes(existing.status)) {
       throw conflict('Only draft or pending requests can be cancelled.');
     }
-    if (user.role !== 'ADMIN' && existing.requestedById !== user.id) {
+    if (user.role !== 'ADMIN' && !hasUserPermission(user as AuthenticatedUser, 'requests:delete') && existing.requestedById !== user.id) {
       throw forbidden('You can only cancel your own requests.');
     }
 
@@ -690,7 +718,9 @@ export const materialRequestService = {
     context: { ipAddress?: string; userAgent?: string },
   ) {
     const existing = await loadRequestForActor(user, requestId);
-    if (user.role !== 'ADMIN') throw forbidden('Only an admin can approve a material request.');
+    if (!hasUserPermission(user as AuthenticatedUser, 'requests:update')) {
+      throw forbidden('You do not have permission to approve a material request.');
+    }
     // Separation of duties: the requester may never approve their own request.
     if (existing.requestedById === user.id) {
       throw forbidden('You cannot approve a material request you created.');
@@ -814,7 +844,9 @@ export const materialRequestService = {
 
   async reject(user: Actor, requestId: string, reason: string, context: { ipAddress?: string; userAgent?: string }) {
     const existing = await loadRequestForActor(user, requestId);
-    if (user.role !== 'ADMIN') throw forbidden('Only an admin can reject a material request.');
+    if (!hasUserPermission(user as AuthenticatedUser, 'requests:update')) {
+      throw forbidden('You do not have permission to reject a material request.');
+    }
     // Separation of duties: the requester may never decide their own request.
     if (existing.requestedById === user.id) {
       throw forbidden('You cannot reject a material request you created.');
@@ -908,8 +940,13 @@ export const materialRequestService = {
     context: { ipAddress?: string; userAgent?: string },
   ) {
     const existing = await loadRequestForActor(user, requestId);
-    if (user.role !== 'ADMIN') throw forbidden('Only an admin can issue stock.');
-    if (existing.adminId !== user.id) {
+    if (
+      user.role !== 'ADMIN' &&
+      !hasAnyUserPermission(user as AuthenticatedUser, ['requests:update', 'inventory:delete'])
+    ) {
+      throw forbidden('You do not have permission to issue stock.');
+    }
+    if (user.role === 'ADMIN' && existing.adminId !== user.id) {
       throw forbidden('You can only issue requests within your own scope.');
     }
     if (!ISSUABLE_STATUSES.includes(existing.status as (typeof ISSUABLE_STATUSES)[number])) {
@@ -1136,8 +1173,18 @@ export const materialRequestService = {
   },
 
   async countsForUser(user: Actor) {
-    const where: Prisma.MaterialRequestWhereInput =
-      user.role === 'ADMIN' ? { adminId: user.id } : { requestedById: user.id };
+    let where: Prisma.MaterialRequestWhereInput = { requestedById: user.id };
+    if (user.role === 'ADMIN') {
+      where = { adminId: user.id };
+    } else if (hasAnyUserPermission(user as AuthenticatedUser, ['requests:update', 'inventory:delete'])) {
+      const assignment = await assignmentRepository.findActiveByExecutor(user.id);
+      where = {
+        OR: [
+          { requestedById: user.id },
+          ...(assignment ? [{ adminId: assignment.adminId }] : []),
+        ],
+      };
+    }
     const [pending, approved, partiallyIssued, issued, rejected, cancelled, total] = await Promise.all([
       prisma.materialRequest.count({ where: { ...where, status: 'PENDING_APPROVAL' } }),
       prisma.materialRequest.count({ where: { ...where, status: 'APPROVED' } }),

@@ -476,7 +476,7 @@ export interface LedgerRow {
   item: string;
   foodItemId?: string;
   unit: string;
-  transactionType: 'STOCK_IN' | 'STOCK_OUT' | 'ADJUSTMENT' | 'RETURN';
+  transactionType: 'STOCK_IN' | 'STOCK_OUT' | 'ADJUSTMENT' | 'RETURN' | 'RETURN_REQUEST' | 'RETURN_REJECTED';
   quantity: number;
   balanceBefore: number;
   balanceAfter: number;
@@ -487,9 +487,18 @@ export interface LedgerRow {
   remarks: string | null;
   performedBy: string;
   performedById?: string | null;
+  approvedBy?: string | null;
+  approvedById?: string | null;
+  eventId?: string | null;
+  eventName?: string | null;
+  eventCode?: string | null;
+  issuedQty?: number | null;
+  returnedQty?: number | null;
+  approvedQty?: number | null;
+  sourceBatchNumber?: string | null;
   /** Vendor credited on a STOCK_IN — null for other transaction types. */
   vendor?: { id: string; name: string } | null;
-  /** FIFO cost provenance — all present on lot-backed movements. */
+  /** FIFO/LIFO cost provenance — all present on lot-backed movements. */
   unitCost: number | null;
   totalCost: number | null;
   stockLotId: string | null;

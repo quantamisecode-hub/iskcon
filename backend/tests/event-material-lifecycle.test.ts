@@ -178,6 +178,11 @@ async function executorRequests(
   return requestId;
 }
 
+async function completeEvent(adminCookie: string, eventId: string): Promise<void> {
+  await request(app).patch(`/api/v1/events/${eventId}/status`).set('Cookie', adminCookie).send({ status: 'READY' });
+  await request(app).patch(`/api/v1/events/${eventId}/status`).set('Cookie', adminCookie).send({ status: 'COMPLETED' });
+}
+
 async function approveAndIssue(
   adminCookie: string,
   requestId: string,
@@ -468,6 +473,7 @@ describe('§97–§100 material returns', () => {
     const requestId = await executorRequests(executor.cookie, eventId, eventMaterialId, 50);
     await approveAndIssue(admin.cookie, requestId, 50); // stock 100 → 50
     expect(await getStock(foodItemId)).toBe(50);
+    await completeEvent(admin.cookie, eventId);
 
     const created = await request(app)
       .post(`/api/v1/events/${eventId}/returns`)
@@ -506,6 +512,7 @@ describe('§97–§100 material returns', () => {
     const requestId = await executorRequests(executor.cookie, eventId, eventMaterialId, 30);
     await approveAndIssue(admin.cookie, requestId, 30); // stock 40 → 10
     expect(await getStock(foodItemId)).toBe(10);
+    await completeEvent(admin.cookie, eventId);
 
     const created = await request(app)
       .post(`/api/v1/events/${eventId}/returns`)
@@ -533,6 +540,7 @@ describe('§97–§100 material returns', () => {
     const requestId = await executorRequests(executor.cookie, eventId, eventMaterialId, 60);
     await approveAndIssue(admin.cookie, requestId, 60); // stock 80 → 20
     expect(await getStock(foodItemId)).toBe(20);
+    await completeEvent(admin.cookie, eventId);
 
     const created = await request(app)
       .post(`/api/v1/events/${eventId}/returns`)
@@ -562,6 +570,7 @@ describe('§97–§100 material returns', () => {
     const requestId = await executorRequests(executor.cookie, eventId, eventMaterialId, 50);
     await approveAndIssue(admin.cookie, requestId, 30); // only 30 issued → returnable 30
     expect(await getStock(foodItemId)).toBe(70);
+    await completeEvent(admin.cookie, eventId);
 
     const tooMuch = await request(app)
       .post(`/api/v1/events/${eventId}/returns`)
@@ -595,6 +604,7 @@ describe('§97–§100 material returns', () => {
     const admin = await createAdminWithSession();
     const executor = await createExecutorAssignedTo(admin.user);
     const { eventId, foodItemId } = await createPlannedEvent(admin.cookie, 20, 30);
+    await completeEvent(admin.cookie, eventId);
 
     const nothingIssued = await request(app)
       .post(`/api/v1/events/${eventId}/returns`)
@@ -612,6 +622,7 @@ describe('§97–§100 material returns', () => {
 
     const requestId = await executorRequests(executor.cookie, eventId, eventMaterialId, 20);
     await approveAndIssue(admin.cookie, requestId, 20);
+    await completeEvent(admin.cookie, eventId);
 
     const created = await request(app)
       .post(`/api/v1/events/${eventId}/returns`)
@@ -648,6 +659,7 @@ describe('§97–§100 material returns', () => {
 
     const requestId = await executorRequests(executor.cookie, eventId, eventMaterialId, 20);
     await approveAndIssue(admin.cookie, requestId, 20);
+    await completeEvent(admin.cookie, eventId);
 
     const created = await request(app)
       .post(`/api/v1/events/${eventId}/returns`)
@@ -680,6 +692,7 @@ describe('§94 IDOR + RBAC across scopes', () => {
 
     const requestId = await executorRequests(executorA.cookie, eventId, eventMaterialId, 20);
     await approveAndIssue(adminA.cookie, requestId, 20);
+    await completeEvent(adminA.cookie, eventId);
 
     const created = await request(app)
       .post(`/api/v1/events/${eventId}/returns`)
@@ -712,6 +725,7 @@ describe('§94 IDOR + RBAC across scopes', () => {
 
     const requestId = await executorRequests(executorA.cookie, eventId, eventMaterialId, 20);
     await approveAndIssue(adminA.cookie, requestId, 20);
+    await completeEvent(adminA.cookie, eventId);
 
     const created = await request(app)
       .post(`/api/v1/events/${eventId}/returns`)
@@ -769,6 +783,7 @@ describe('§101–§104 material summary + dashboards', () => {
     expect(pending.body.data.totals.pendingApprovalQuantity).toBe(40);
 
     await approveAndIssue(admin.cookie, requestId, 30);
+    await completeEvent(admin.cookie, eventId);
     const issued = await request(app)
       .get(`/api/v1/events/${eventId}/material-summary`)
       .set('Cookie', admin.cookie);
@@ -803,6 +818,7 @@ describe('§101–§104 material summary + dashboards', () => {
     const { eventId, eventMaterialId, foodItemId } = await createPlannedEvent(admin.cookie, 20, 30);
     const requestId = await executorRequests(executor.cookie, eventId, eventMaterialId, 20);
     await approveAndIssue(admin.cookie, requestId, 20);
+    await completeEvent(admin.cookie, eventId);
 
     await request(app)
       .post(`/api/v1/events/${eventId}/returns`)

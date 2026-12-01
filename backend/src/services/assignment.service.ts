@@ -6,6 +6,7 @@ import { AUDIT_ACTIONS } from '../constants/auditActions.js';
 import { ApiError } from '../middleware/error.middleware.js';
 import { ERROR_CODES } from '../constants/errorCodes.js';
 import { toSafeUser, type AuthenticatedUser } from '../utils/safeUser.js';
+import { hasAnyUserPermission, hasUserPermission } from '../middleware/permission.middleware.js';
 
 /**
  * ADMIN -> EXECUTOR ASSIGNMENT SERVICE
@@ -26,7 +27,7 @@ import { toSafeUser, type AuthenticatedUser } from '../utils/safeUser.js';
  */
 export const assignmentService = {
   async listAssignments(actor: AuthenticatedUser, query: { activeOnly: boolean; page: number; pageSize: number }) {
-    if (actor.role !== 'ADMIN') {
+    if (!hasAnyUserPermission(actor, ['users:read', 'users:update'])) {
       throw new ApiError({ statusCode: 403, code: ERROR_CODES.FORBIDDEN, message: 'You do not have permission to perform this action.' });
     }
     const { activeOnly, page, pageSize } = query;
@@ -56,7 +57,7 @@ export const assignmentService = {
     context: { ipAddress?: string; userAgent?: string },
     targetAdminId?: string,
   ) {
-    if (actor.role !== 'ADMIN') {
+    if (!hasUserPermission(actor, 'users:update')) {
       throw new ApiError({ statusCode: 403, code: ERROR_CODES.FORBIDDEN, message: 'You do not have permission to perform this action.' });
     }
 
@@ -90,7 +91,7 @@ export const assignmentService = {
 
     const created = await prisma.$transaction(async (tx) => {
       // Row lock on the executor's user row serializes concurrent assignments.
-      await prisma.$queryRaw`SELECT id FROM user WHERE id = ${executorId} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM \`User\` WHERE id = ${executorId} FOR UPDATE`;
 
       // End any existing ACTIVE assignment (any admin) - history is preserved.
       const existing = await assignmentRepository.findActiveByExecutor(
@@ -161,7 +162,7 @@ export const assignmentService = {
     assignmentId: string,
     context: { ipAddress?: string; userAgent?: string },
   ) {
-    if (actor.role !== 'ADMIN') {
+    if (!hasUserPermission(actor, 'users:update')) {
       throw new ApiError({ statusCode: 403, code: ERROR_CODES.FORBIDDEN, message: 'You do not have permission to perform this action.' });
     }
 

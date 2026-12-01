@@ -34,7 +34,12 @@ export function notificationActionLabel(item: Pick<NotificationItem, 'type' | 'r
   if (item.type === 'MATERIAL_REQUEST_CANCELLED') return 'View request →';
   if (item.type === 'MATERIAL_REQUEST_ISSUED') return 'View issued request →';
   if (item.type === 'MATERIAL_REQUEST_PARTIALLY_ISSUED' || item.type === 'REQUEST_ADDITIONAL_PARTIALLY_ISSUED') return 'View remaining quantity →';
-  if (item.type.startsWith('RETURN_')) return item.type === 'RETURN_REQUESTED' ? 'Review return →' : 'View return →';
+  if (item.type === 'RETURN_REQUESTED') return 'Review return →';
+  if (item.type === 'RETURN_SUBMITTED') return 'View return →';
+  if (item.type === 'RETURN_ACCEPTED' || item.type === 'RETURN_PARTIALLY_ACCEPTED' || item.type === 'RETURN_REJECTED' || item.type === 'RETURN_COMPLETED') {
+    return 'View return status →';
+  }
+  if (item.type.startsWith('RETURN_')) return 'View return →';
   if (item.type === 'EVENT_CANCELLED') return 'Open event →';
   if (item.type.startsWith('REQUEST_ADDITIONAL_')) return 'View request →';
   if (item.type === 'OUT_OF_STOCK' || item.type === 'LOW_STOCK' || item.type === 'REORDER_REQUIRED' || item.referenceType === 'FOOD_ITEM') return 'Stock In →';

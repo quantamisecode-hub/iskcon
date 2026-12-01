@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { useAuth } from '../hooks/useAuth';
 import { fetchLedger, fetchFoodItemsList, fetchLedgerEntry, formatINR, type LedgerRow } from '../features/inventory/api/inventory.api';
 import { Modal } from '../components/ui/Modal';
 import { Skeleton } from '../components/ui/Skeleton';
 import { DatePicker } from '../components/ui/DatePicker';
 import { displayDateToIso, isoDateToDisplay } from '../utils/dateTime';
-import { EVENT_TYPES, LEGACY_EVENT_TYPES } from '../constants/appConstants';
+import { EVENT_TYPES } from '../constants/appConstants';
 import {
   fetchFinancialLedger,
   fetchEventFinancialStatement,
@@ -21,7 +22,16 @@ import { downloadLedgerReportPdf } from '../features/financial/api/LedgerReportP
 
 const formatMoney = formatINR;
 
-const TYPE_OPTIONS = ['', 'STOCK_IN', 'STOCK_OUT', 'ADJUSTMENT', 'RETURN'] as const;
+const TYPE_OPTIONS = ['', 'STOCK_IN', 'STOCK_OUT', 'RETURN_REQUEST', 'RETURN', 'RETURN_REJECTED', 'ADJUSTMENT'] as const;
+
+const TX_TYPE_LABEL: Record<string, string> = {
+  STOCK_IN: 'Purchase',
+  STOCK_OUT: 'Event Issue',
+  RETURN_REQUEST: 'Event Return Request',
+  RETURN: 'Event Return Approved',
+  RETURN_REJECTED: 'Event Return Rejected',
+  ADJUSTMENT: 'Inventory Adjustment',
+};
 const PAGE_SIZE = 25;
 
 const REFERENCE_KIND: Record<string, string> = {
@@ -127,6 +137,8 @@ function exportLedgerCsv(rows: LedgerEventRow[]): void {
 }
 
 export function LedgerPage() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'ADMIN';
   const [rows, setRows] = useState<LedgerRow[]>([]);
   const [total, setTotal] = useState(0);
   const [type, setType] = useState('');
@@ -177,12 +189,16 @@ export function LedgerPage() {
   }, []);
 
   useEffect(() => {
+    if (!isAdmin) {
+      setFinancial(null);
+      return;
+    }
     let cancelled = false;
     fetchFinancialLedger(financialFilters)
       .then((r) => { if (!cancelled) setFinancial(r); })
       .catch(() => { if (!cancelled) setFinancial(null); });
     return () => { cancelled = true; };
-  }, [financialFilters, retryTick]);
+  }, [isAdmin, financialFilters, retryTick]);
 
   useEffect(() => {
     let cancelled = false;
@@ -226,7 +242,7 @@ export function LedgerPage() {
 
       <div className="grid grid-cols-1 gap-3 rounded-2xl border border-border bg-card p-4 sm:grid-cols-2 lg:grid-cols-4">
         <select value={type} onChange={(e) => setType(e.target.value)} aria-label="Transaction type" className="rounded-xl border border-border-strong/70 bg-white px-3 py-2.5 text-sm outline-none focus:border-primary">
-          {TYPE_OPTIONS.map((option) => <option key={option} value={option}>{option === '' ? 'All transaction types' : option.replace('_', ' ')}</option>)}
+          {TYPE_OPTIONS.map((option) => <option key={option} value={option}>{option === '' ? 'All transaction types' : (TX_TYPE_LABEL[option] ?? option.replace('_', ' '))}</option>)}
         </select>
         <select value={itemId} onChange={(e) => setItemId(e.target.value)} aria-label="Food item" className="rounded-xl border border-border-strong/70 bg-white px-3 py-2.5 text-sm outline-none focus:border-primary">
           <option value="">All items</option>
@@ -254,7 +270,7 @@ export function LedgerPage() {
         </select>
         <select value={eventType} onChange={(e) => setEventType(e.target.value)} aria-label="Event type" className="rounded-xl border border-border-strong/70 bg-white px-3 py-2.5 text-sm outline-none focus:border-primary">
           <option value="">All event types</option>
-          {[...EVENT_TYPES, ...LEGACY_EVENT_TYPES].map((type) => <option key={type} value={type}>{type}</option>)}
+          {EVENT_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
         </select>
         <select value={eventId} onChange={(e) => setEventId(e.target.value)} aria-label="Event" className="rounded-xl border border-border-strong/70 bg-white px-3 py-2.5 text-sm outline-none focus:border-primary">
           <option value="">All events</option>
@@ -371,41 +387,83 @@ export function LedgerPage() {
       ) : (
         <>
           <div className="overflow-x-auto rounded-2xl border border-border bg-card shadow-sm">
-            <table className="w-full min-w-[880px] text-sm">
+            <table className="w-full min-w-[1260px] text-sm">
               <thead>
                 <tr className="border-b border-border bg-background text-left text-[10px] font-bold uppercase tracking-[0.18em] text-secondary">
                   <th className="px-4 py-3">Date</th>
-                  <th className="px-4 py-3">Item</th>
+                  <th className="px-4 py-3">Transaction ID</th>
+                  <th className="px-4 py-3">Material</th>
                   <th className="px-4 py-3">Type</th>
-                  <th className="px-4 py-3">Lot Number</th>
-                  <th className="px-4 py-3">Stock Type</th>
-                  <th className="px-4 py-3 text-right">Qty</th>
-                  <th className="px-4 py-3 text-right">Cost</th>
+                  <th className="px-4 py-3">Event</th>
+                  <th className="px-4 py-3 text-right">Issued</th>
+                  <th className="px-4 py-3 text-right">Returned</th>
+                  <th className="px-4 py-3 text-right">Approved</th>
+                  <th className="px-4 py-3 text-right">Qty / Value</th>
+                  <th className="px-4 py-3">Source Batch</th>
                   <th className="px-4 py-3 text-right">Balance</th>
-                  <th className="px-4 py-3">Reference</th>
-                  <th className="px-4 py-3">By</th>
+                  <th className="px-4 py-3">Created / Approved By</th>
+                  <th className="px-4 py-3">Remarks</th>
                 </tr>
               </thead>
               <tbody>
                 {rows.map((row) => {
                   const isIn = row.transactionType === 'STOCK_IN' || row.transactionType === 'RETURN';
+                  const isAuditOnly = row.transactionType === 'RETURN_REQUEST' || row.transactionType === 'RETURN_REJECTED';
+                  const qtyPrefix = isAuditOnly ? '' : isIn ? '+' : row.transactionType === 'STOCK_OUT' ? '−' : '±';
                   return (
                     <tr key={row.id} className="cursor-pointer border-b border-border/60 transition last:border-0 hover:bg-background/60" onClick={() => { setSelected(row); setDetail(null); setDetailLoading(true); void fetchLedgerEntry(row.id).then(setDetail).catch(() => setDetail(row)).finally(() => setDetailLoading(false)); }}>
                       <td className="px-4 py-3 text-xs text-secondary whitespace-nowrap">{new Date(row.createdAt).toLocaleString('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</td>
+                      <td className="px-4 py-3 font-mono text-[11px] text-ink whitespace-nowrap">
+                        {transactionCode(row)}
+                        <span className="block text-[10px] font-sans text-muted"><ReferenceCell row={row} /></span>
+                      </td>
                       <td className="px-4 py-3 font-medium text-ink">
                         {row.foodItemId ? <Link to={`/inventory/food-items/${row.foodItemId}`} onClick={(e) => e.stopPropagation()} className="hover:text-primary hover:underline">{row.item}</Link> : row.item}
                       </td>
-                      <td className="px-4 py-3"><span className="rounded-full bg-background px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-secondary">{row.transactionType.replace('_', ' ')}</span></td>
-                      <td className="px-4 py-3 font-mono text-[11px] text-secondary">{row.lotNumber ?? '—'}</td>
-                      <td className="px-4 py-3"><span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${row.stockType === 'CHARITY' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : row.stockType === 'EXPENSE' ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-border bg-background text-secondary'}`}>{row.stockType ?? '—'}</span></td>
-                      <td className={`px-4 py-3 text-right font-bold tabular-nums ${isIn ? 'text-emerald-700' : row.transactionType === 'STOCK_OUT' ? 'text-red-700' : 'text-secondary'}`}>{isIn ? '+' : row.transactionType === 'STOCK_OUT' ? '−' : '±'}{Math.abs(row.quantity)} {row.unit}</td>
-                      <td className="px-4 py-3 text-right text-xs tabular-nums text-secondary">
-                        {row.totalCost === null ? '—' : formatINR(row.totalCost)}
-                        {row.unitCost !== null && <span className="block text-[10px] text-muted">@ {formatINR(row.unitCost)}</span>}
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                          row.transactionType === 'RETURN_REQUEST'
+                            ? 'bg-amber-100 text-amber-900'
+                            : row.transactionType === 'RETURN_REJECTED'
+                              ? 'bg-red-100 text-red-900'
+                              : row.transactionType === 'RETURN'
+                                ? 'bg-emerald-100 text-emerald-900'
+                                : 'bg-background text-secondary'
+                        }`}>
+                          {TX_TYPE_LABEL[row.transactionType] ?? row.transactionType.replace('_', ' ')}
+                        </span>
                       </td>
-                      <td className="px-4 py-3 text-right tabular-nums text-secondary">{row.balanceBefore} → {row.balanceAfter}</td>
-                      <td className="px-4 py-3 text-xs text-secondary"><ReferenceCell row={row} /></td>
-                      <td className="px-4 py-3 text-xs text-secondary">{row.performedBy}</td>
+                      <td className="px-4 py-3 text-xs text-secondary">
+                        {row.eventName ? (
+                          <>
+                            <span className="font-medium text-ink">{row.eventName}</span>
+                            {row.eventCode && <span className="block font-mono text-[10px] text-muted">{row.eventCode}</span>}
+                          </>
+                        ) : '—'}
+                      </td>
+                      <td className="px-4 py-3 text-right text-xs tabular-nums text-secondary">{row.issuedQty != null ? `${row.issuedQty} ${row.unit}` : '—'}</td>
+                      <td className="px-4 py-3 text-right text-xs tabular-nums text-secondary">{row.returnedQty != null ? `${row.returnedQty} ${row.unit}` : '—'}</td>
+                      <td className="px-4 py-3 text-right text-xs font-semibold tabular-nums text-emerald-700">{row.approvedQty != null ? `${row.approvedQty} ${row.unit}` : '—'}</td>
+                      <td className={`px-4 py-3 text-right text-xs tabular-nums ${isAuditOnly ? 'text-secondary' : isIn ? 'font-bold text-emerald-700' : row.transactionType === 'STOCK_OUT' ? 'font-bold text-red-700' : 'text-secondary'}`}>
+                        <span>{qtyPrefix}{Math.abs(row.quantity)} {row.unit}</span>
+                        {row.totalCost !== null && (
+                          <span className="block text-[10px] font-medium text-muted">
+                            {formatINR(row.totalCost)}{row.unitCost !== null ? ` @ ${formatINR(row.unitCost)}` : ''}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-[11px] text-secondary">
+                        {row.sourceBatchNumber ?? row.lotNumber ?? '—'}
+                        {row.lotNumber && row.sourceBatchNumber && row.lotNumber !== row.sourceBatchNumber && (
+                          <span className="block text-[10px] text-muted">Lot: {row.lotNumber}</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums text-secondary whitespace-nowrap">{row.balanceBefore} → {row.balanceAfter}</td>
+                      <td className="px-4 py-3 text-xs text-secondary">
+                        <span>{row.performedBy}</span>
+                        {row.approvedBy && <span className="block text-[10px] text-muted">App: {row.approvedBy}</span>}
+                      </td>
+                      <td className="max-w-[200px] truncate px-4 py-3 text-xs text-muted" title={row.remarks ?? undefined}>{row.remarks ?? '—'}</td>
                     </tr>
                   );
                 })}
@@ -430,18 +488,24 @@ export function LedgerPage() {
           ) : (
             <dl className="space-y-3 text-sm">
               <Row k="Transaction ID" v={transactionCode(detail)} mono />
-              <Row k="Item" v={String(detail.item)} />
+              <Row k="Material" v={String(detail.item)} />
               <Row k="Vendor" v={detail.vendor?.name ?? '—'} />
-              <Row k="Type" v={String(detail.transactionType).replace('_', ' ')} />
+              <Row k="Type" v={TX_TYPE_LABEL[String(detail.transactionType)] ?? String(detail.transactionType).replace('_', ' ')} />
+              {detail.eventName && <Row k="Event" v={`${detail.eventName}${detail.eventCode ? ` (${detail.eventCode})` : ''}`} />}
               <Row k="Quantity" v={`${detail.quantity} ${detail.unit ?? ''}`} />
+              {detail.issuedQty != null && <Row k="Qty Issued" v={`${detail.issuedQty} ${detail.unit ?? ''}`} />}
+              {detail.returnedQty != null && <Row k="Qty Returned" v={`${detail.returnedQty} ${detail.unit ?? ''}`} />}
+              {detail.approvedQty != null && <Row k="Approved Qty" v={`${detail.approvedQty} ${detail.unit ?? ''}`} />}
+              <Row k="Source Batch" v={detail.sourceBatchNumber ?? detail.lotNumber ?? '—'} mono />
               <Row k="Lot Number" v={detail.lotNumber ?? '—'} mono />
               <Row k="Stock Type" v={detail.stockType ?? 'Unclassified (legacy)'} />
               <Row k="Unit Cost" v={formatINR(detail.unitCost)} />
-              <Row k="Total Cost" v={formatINR(detail.totalCost)} />
+              <Row k="Total Value" v={formatINR(detail.totalCost)} />
               <Row k="Balance" v={`${detail.balanceBefore} → ${detail.balanceAfter}`} />
               <Row k="Reference" v={<ReferenceDetail row={detail} />} />
               <Row k="Remarks" v={String(detail.remarks ?? '—')} />
-              <Row k="Performed By" v={String(detail.performedBy ?? 'System')} />
+              <Row k="Created By" v={String(detail.performedBy ?? 'System')} />
+              {detail.approvedBy && <Row k="Approved By" v={detail.approvedBy} />}
               <Row k="Timestamp" v={new Date(String(detail.createdAt)).toLocaleString('en-GB', { timeZone: 'Asia/Kolkata' })} />
             </dl>
           )}

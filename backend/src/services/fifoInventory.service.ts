@@ -51,6 +51,9 @@ export interface FifoAllocationLine {
   /** Classification of the source lot — derived, never supplied by the client. */
   stockType: StockType | null;
   receivedDate: string; // YYYY-MM-DD
+  isReturnedStock: boolean;
+  consumptionPriority: number;
+  originalLotId: string | null;
   quantityAllocated: number;
   unitCost: number | null;
   totalCost: number | null;
@@ -102,6 +105,15 @@ export interface CreateStockLotInput {
   stockType?: StockType | null;
   /** Donor credited on CHARITY lots only. */
   donorName?: string | null;
+  /** 0 = approved returned stock (consumed first); 1 = regular purchase/opening stock. */
+  consumptionPriority?: number;
+  isReturnedStock?: boolean;
+  originalLotId?: string | null;
+  originalIssueTransactionId?: string | null;
+  returnTransactionId?: string | null;
+  materialReturnId?: string | null;
+  approvedById?: string | null;
+  approvedAt?: Date | null;
   purchaseDate?: Date | string | null;
   receivedDate?: Date | string | null;
   unitCost?: number | string | Prisma.Decimal | null;
@@ -124,8 +136,11 @@ interface PlannedAllocation {
   lineTotal: Prisma.Decimal | null;
 }
 
-/** Eligible lots in strict FIFO order. The mutating path passes the ids it
- *  just locked, so the rows are re-read only after the locks are held. */
+/**
+ * Eligible lots in Returned-Priority + LIFO order:
+ *  1) consumptionPriority ASC (0 = approved returned stock before 1 = regular stock)
+ *  2) LIFO within each priority group: receivedDate DESC, createdAt DESC, id DESC
+ */
 async function findEligibleLots(
   client: LotReader,
   foodItemId: string,
@@ -139,7 +154,12 @@ async function findEligibleLots(
       ...(options.ids ? { id: { in: options.ids } } : {}),
     },
     include: lotInclude,
-    orderBy: [{ receivedDate: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+    orderBy: [
+      { consumptionPriority: 'asc' },
+      { receivedDate: 'desc' },
+      { createdAt: 'desc' },
+      { id: 'desc' },
+    ],
   });
 }
 
@@ -174,6 +194,9 @@ function allocationLine(entry: PlannedAllocation): FifoAllocationLine {
     vendorName: entry.lot.vendor?.name ?? null,
     stockType: entry.lot.stockType ?? null,
     receivedDate: isoDate(entry.lot.receivedDate),
+    isReturnedStock: entry.lot.isReturnedStock,
+    consumptionPriority: entry.lot.consumptionPriority,
+    originalLotId: entry.lot.originalLotId ?? null,
     quantityAllocated: entry.take.toNumber(),
     unitCost: entry.unitCost === null ? null : entry.unitCost.toNumber(),
     totalCost: entry.lineTotal === null ? null : entry.lineTotal.toNumber(),
@@ -228,6 +251,14 @@ export async function createStockLot(tx: Prisma.TransactionClient, input: Create
       vendorId: input.vendorId ?? null,
       stockType: input.stockType ?? null,
       donorName: input.stockType === 'CHARITY' ? input.donorName ?? null : null,
+      consumptionPriority: input.consumptionPriority ?? (input.isReturnedStock ? 0 : 1),
+      isReturnedStock: input.isReturnedStock ?? false,
+      originalLotId: input.originalLotId ?? null,
+      originalIssueTransactionId: input.originalIssueTransactionId ?? null,
+      returnTransactionId: input.returnTransactionId ?? null,
+      materialReturnId: input.materialReturnId ?? null,
+      approvedById: input.approvedById ?? null,
+      approvedAt: input.approvedAt ?? null,
       purchaseDate: toDateOnly(input.purchaseDate),
       receivedDate: toDateOnly(input.receivedDate) ?? new Date(),
       quantityReceived: qty,
@@ -274,6 +305,9 @@ export async function previewFifoAllocation(foodItemId: string, quantity: number
       vendorName: null,
       stockType: null,
       receivedDate: isoDate(new Date()),
+      isReturnedStock: false,
+      consumptionPriority: 1,
+      originalLotId: null,
       quantityAllocated: Math.min(legacy.toNumber(), requested.toNumber() - plan.reduce((s, l) => s + l.take.toNumber(), 0)),
       unitCost: null,
       totalCost: null,
@@ -314,7 +348,7 @@ export async function allocateStockFifo(tx: Prisma.TransactionClient, input: Fif
     WHERE foodItemId = ${input.foodItemId}
       AND status IN ('AVAILABLE', 'PARTIALLY_CONSUMED')
       AND quantityRemaining > 0
-    ORDER BY receivedDate ASC, createdAt ASC, id ASC
+    ORDER BY consumptionPriority ASC, receivedDate DESC, createdAt DESC, id DESC
     FOR UPDATE
   `;
   const ids = locked.map((row) => row.id);
@@ -328,7 +362,7 @@ export async function allocateStockFifo(tx: Prisma.TransactionClient, input: Fif
 
   // Legacy inventory rows created before lots existed (or by imports) still
   // carry a usable balance. Materialise it as an OPENING_BALANCE lot with no
-  // known cost so FIFO can consume it honestly — never invent a price/date.
+  // known cost so allocation can consume it honestly — never invent a price/date.
   if (available.lessThan(requested) && rawBalance.greaterThan(available)) {
     await createStockLot(tx, {
       foodItemId: input.foodItemId,
@@ -342,7 +376,7 @@ export async function allocateStockFifo(tx: Prisma.TransactionClient, input: Fif
       WHERE foodItemId = ${input.foodItemId}
         AND status IN ('AVAILABLE', 'PARTIALLY_CONSUMED')
         AND quantityRemaining > 0
-      ORDER BY receivedDate ASC, createdAt ASC, id ASC
+      ORDER BY consumptionPriority ASC, receivedDate DESC, createdAt DESC, id DESC
       FOR UPDATE
     `;
     lots = await findEligibleLots(tx, input.foodItemId, { ids: relocked.map((row) => row.id) });
@@ -392,6 +426,9 @@ export async function allocateStockFifo(tx: Prisma.TransactionClient, input: Fif
         unitCost: entry.unitCost,
         totalCost: entry.lineTotal,
         stockLotId: entry.lot.id,
+        sourceBatchNumber: entry.lot.lotNumber,
+        eventId: input.eventId ?? null,
+        issuedQty: input.eventId ? entry.take : null,
         referenceType: input.referenceType,
         referenceId: input.referenceId ?? null,
         performedBy: input.actorId,
@@ -446,4 +483,32 @@ export async function allocateStockFifo(tx: Prisma.TransactionClient, input: Fif
     balanceBefore: balanceBefore.toNumber(),
     balanceAfter: finalBalanceAfter.toNumber(),
   };
+}
+
+/**
+ * Returns total direct event STOCK_OUT quantities per foodItemId (excluding
+ * MATERIAL_REQUEST_ISSUE which is tracked in MaterialRequestItem.issuedQuantity)
+ * so request-based and direct event issues are combined without double-counting.
+ */
+export async function getDirectEventIssuedByFood(
+  eventId: string,
+  client: Prisma.TransactionClient | typeof prisma = prisma,
+): Promise<Map<string, number>> {
+  const rows = await client.inventoryTransaction.findMany({
+    where: {
+      transactionType: 'STOCK_OUT',
+      OR: [
+        { eventId },
+        { referenceType: 'EVENT', referenceId: eventId },
+      ],
+      NOT: { referenceType: 'MATERIAL_REQUEST_ISSUE' },
+    },
+    select: { foodItemId: true, quantity: true },
+  });
+  const map = new Map<string, number>();
+  for (const row of rows) {
+    const qty = Math.round(((map.get(row.foodItemId) ?? 0) + Number(row.quantity)) * 1000) / 1000;
+    map.set(row.foodItemId, qty);
+  }
+  return map;
 }

@@ -83,7 +83,7 @@ export function DatePicker({
   const todayIso = isoDateToDisplay(new Date().toISOString().slice(0, 10));
 
   return (
-    <div ref={containerRef} className="relative" onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }}>
+    <div ref={containerRef} className="relative min-w-0" onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false); }}>
       <div className="relative">
         <input
           id={id}
@@ -96,7 +96,7 @@ export function DatePicker({
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
           aria-label="Date in DD/MM/YYYY format"
-          className={`w-full rounded-xl border border-border-strong/70 bg-white py-2.5 pl-3.5 pr-10 text-sm text-ink outline-none transition placeholder:text-muted focus:border-primary focus:ring-2 focus:ring-primary/25 ${className}`}
+          className={`w-full min-w-0 rounded-xl border border-border-strong/70 bg-white py-2.5 pl-3.5 pr-10 text-sm text-ink outline-none transition placeholder:text-muted focus:border-primary focus:ring-2 focus:ring-primary/25 ${className}`}
         />
         <button
           type="button"
@@ -110,7 +110,7 @@ export function DatePicker({
       </div>
 
       {open && (
-        <div className="absolute left-0 z-30 mt-1 w-72 rounded-xl border border-border bg-card p-3 shadow-xl" role="dialog" aria-label="Choose date">
+        <div className="absolute left-0 z-30 mt-1 w-72 max-w-[calc(100vw-3rem)] rounded-xl border border-border bg-card p-3 shadow-xl" role="dialog" aria-label="Choose date">
           <div className="mb-2 flex items-center justify-between gap-2">
             <button type="button" onClick={() => shiftMonth(-1)} aria-label="Previous month" className="rounded-lg border border-border px-2 py-1 text-sm text-ink hover:bg-background">‹</button>
             <span className="text-xs font-bold uppercase tracking-wider text-ink">{monthLabel}</span>

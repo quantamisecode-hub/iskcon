@@ -15,7 +15,10 @@ import { ApiError } from '../middleware/error.middleware.js';
 import { ERROR_CODES } from '../constants/errorCodes.js';
 import { emitNotification, emitToUser, SOCKET_EVENT } from '../lib/socket.js';
 import { transactionWithRetry, withDeadlockRetry } from '../lib/dbRetry.js';
+import { allocateStockFifo, getDirectEventIssuedByFood } from './fifoInventory.service.js';
 import { logger } from '../utils/logger.js';
+import { hasUserPermission } from '../middleware/permission.middleware.js';
+import type { AuthenticatedUser } from '../utils/safeUser.js';
 
 /**
  * EVENT SERVICE (Phase 4)
@@ -29,7 +32,7 @@ import { logger } from '../utils/logger.js';
  * COMPLETED and CANCELLED are terminal. All other transitions are rejected.
  */
 
-export type Actor = { id: string; role: 'ADMIN' | 'EXECUTOR' | string };
+export type Actor = { id: string; role: 'ADMIN' | 'EXECUTOR' | string; permissions?: string[] };
 
 const EVENT_EDITABLE_STATUSES = new Set(['DRAFT', 'PLANNING']);
 
@@ -80,11 +83,7 @@ async function resolveScope(user: Actor): Promise<Prisma.EventWhereInput> {
     };
   }
   if (user.role === 'EVENT_CREATOR') {
-    const assignment = await assignmentRepository.findActiveByExecutor(user.id);
-    if (assignment) {
-      return { OR: [{ adminId: assignment.adminId }, { createdBy: user.id }] };
-    }
-    return { OR: [{ createdBy: user.id }] };
+    return { createdBy: user.id };
   }
   const assignment = await assignmentRepository.findActiveByExecutor(user.id);
   if (!assignment) {
@@ -98,7 +97,9 @@ function isInScope(scope: Prisma.EventWhereInput, event: { adminId: string; crea
   if (or) {
     return or.some((clause) => clause.adminId === event.adminId || clause.createdBy === event.createdBy);
   }
-  return (scope as { adminId?: string }).adminId === event.adminId;
+  const s = scope as { adminId?: string; createdBy?: string };
+  if (s.createdBy !== undefined) return s.createdBy === event.createdBy;
+  return s.adminId === event.adminId;
 }
 
 /**
@@ -395,13 +396,19 @@ export const eventService = {
         recipientIds.add(input.eventCreatorId);
       }
       const assigned = await assignmentRepository.findManyForAdmin(adminId, { activeOnly: true });
-      for (const row of assigned) recipientIds.add(row.executorId);
+      for (const row of assigned) {
+        if (row.executor.isActive && row.executor.role === 'EXECUTOR') recipientIds.add(row.executorId);
+      }
     } else if (user.role === 'EVENT_CREATOR') {
       const activeAdmins = await prisma.user.findMany({
         where: { role: 'ADMIN', isActive: true },
         select: { id: true },
       });
       for (const adm of activeAdmins) recipientIds.add(adm.id);
+      const assigned = await assignmentRepository.findManyForAdmin(adminId, { activeOnly: true });
+      for (const row of assigned) {
+        if (row.executor.isActive && row.executor.role === 'EXECUTOR') recipientIds.add(row.executorId);
+      }
     } else {
       recipientIds.add(adminId);
     }
@@ -446,6 +453,7 @@ export const eventService = {
     servingType?: string | null;
     contactPerson?: string | null;
     mobileNumber?: string | null;
+    eventCreatorId?: string | null;
   }, context: { ipAddress?: string; userAgent?: string }) {
     const event = await loadEventForActor(user, id);
     assertEditableForPlanning(event);
@@ -458,11 +466,26 @@ export const eventService = {
     if (input.numberOfPeople !== undefined) data.numberOfPeople = input.numberOfPeople;
     if (input.location !== undefined) data.location = input.location ?? null;
     if (input.notes !== undefined) data.notes = input.notes ?? null;
-    // Donation data is ADMIN-only regardless of what the client sends.
+    // Donation data & creator assignment are ADMIN-only regardless of what the client sends.
     if (user.role === 'ADMIN') {
       if (input.donationAmount !== undefined) data.donationAmount = input.donationAmount ?? null;
       if (input.donationGivenBy !== undefined) data.donationGivenBy = input.donationGivenBy ?? null;
       if (input.trNumber !== undefined) data.trNumber = input.trNumber ?? null;
+      if (input.eventCreatorId !== undefined) {
+        if (input.eventCreatorId) {
+          const creator = await prisma.user.findUnique({ where: { id: input.eventCreatorId } });
+          if (!creator || creator.role !== 'EVENT_CREATOR' || !creator.isActive) {
+            throw new ApiError({
+              statusCode: 400,
+              code: ERROR_CODES.VALIDATION_ERROR,
+              message: 'Selected Event Creator was not found or is inactive.',
+            });
+          }
+          data.creator = { connect: { id: input.eventCreatorId } };
+        } else {
+          data.creator = { connect: { id: event.adminId } };
+        }
+      }
     }
     if (input.eventType !== undefined) data.eventType = input.eventType ?? null;
     if (input.servingType !== undefined) data.servingType = input.servingType ?? null;
@@ -693,9 +716,6 @@ export const eventService = {
     if (!reason) throw badRequest('A cancellation reason is required.');
 
     const preloaded = await loadEventForActor(user, id);
-    if (user.role !== 'ADMIN' && preloaded.createdBy !== user.id && preloaded.adminId !== user.id) {
-      throw forbidden('You can only cancel events within your scope.');
-    }
     if (!CANCELLABLE_STATUSES.has(preloaded.status)) {
       throw conflict(`This event can no longer be cancelled while it is ${preloaded.status}.`);
     }
@@ -910,6 +930,14 @@ export const eventService = {
       row.issued = round3(row.issued + Number(item.issuedQuantity));
     }
 
+    // 2b) Include direct event STOCK_OUTs (linked via Stock Out or Direct Issue).
+    const directIssuedByFood = await getDirectEventIssuedByFood(id);
+    for (const [foodItemId, qty] of directIssuedByFood) {
+      if (qty <= 0) continue;
+      const row = seed(foodItemId);
+      row.issued = round3(row.issued + qty);
+    }
+
     // 3) Returned: ACCEPTED + PARTIALLY_ACCEPTED returns only (never DRAFT/PENDING/REJECTED).
     const returnItems = await prisma.materialReturnItem.findMany({
       where: { return: { eventId: id, status: { in: ['ACCEPTED', 'PARTIALLY_ACCEPTED', 'COMPLETED'] } } },
@@ -1031,6 +1059,82 @@ export const eventService = {
       totals,
       generatedAt: new Date().toISOString(),
     };
+  },
+
+  /**
+   * Direct ADMIN inventory issue against an event (PLANNING or READY).
+   * Deducts stock via LIFO + returned-priority engine, creating STOCK_OUT ledger
+   * rows and StockAllocation records tied to eventId with original batch/cost.
+   */
+  async issueMaterials(
+    user: Actor,
+    id: string,
+    input: { items: Array<{ foodItemId: string; quantity: number }>; notes?: string | null },
+    context: { ipAddress?: string; userAgent?: string },
+  ) {
+    if (user.role !== 'ADMIN' && !hasUserPermission(user as AuthenticatedUser, 'inventory:delete')) {
+      throw forbidden('You do not have permission to directly issue inventory materials to an event.');
+    }
+
+    const assignment = user.role !== 'ADMIN' ? await assignmentRepository.findActiveByExecutor(user.id) : null;
+    const issuedSummary = await transactionWithRetry(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM \`Event\` WHERE id = ${id} FOR UPDATE`;
+
+      const current = await tx.event.findUnique({
+        where: { id },
+        select: { id: true, name: true, eventCode: true, status: true, adminId: true, createdBy: true },
+      });
+      if (!current) throw notFound();
+      const inIssueScope =
+        user.role === 'ADMIN'
+          ? current.adminId === user.id
+          : current.createdBy === user.id || (assignment !== null && assignment.adminId === current.adminId);
+      if (!inIssueScope) {
+        throw forbidden('You can only issue materials for events within your scope.');
+      }
+      if (current.status === 'CANCELLED' || current.status === 'COMPLETED') {
+        throw conflict(`Cannot issue additional materials while event is ${current.status}.`);
+      }
+
+      const issuedLines: Array<{ foodItemId: string; quantity: number; totalCost: number | null }> = [];
+      for (const line of input.items) {
+        const qty = round3(Number(line.quantity));
+        if (!Number.isFinite(qty) || qty <= 0) {
+          throw badRequest('Issue quantity must be greater than zero.');
+        }
+        const food = await tx.foodItem.findUnique({ where: { id: line.foodItemId }, select: { id: true, name: true } });
+        if (!food) throw notFound('Food item not found.');
+
+        const fifo = await allocateStockFifo(tx, {
+          foodItemId: line.foodItemId,
+          quantity: qty,
+          actorId: user.id,
+          eventId: current.id,
+          referenceType: 'EVENT',
+          referenceId: current.id,
+          remarks: input.notes?.trim() || `Issued directly for ${current.eventCode}`,
+        });
+        issuedLines.push({ foodItemId: line.foodItemId, quantity: qty, totalCost: fifo.totalCost });
+      }
+
+      await auditLogService.createAuditLog(
+        {
+          userId: user.id,
+          action: AUDIT_ACTIONS.STOCK_ISSUED,
+          entityType: 'EVENT',
+          entityId: current.id,
+          newValues: { eventCode: current.eventCode, items: issuedLines, notes: input.notes?.trim() || null },
+          ipAddress: context.ipAddress,
+          userAgent: context.userAgent,
+        },
+        tx,
+      );
+
+      return issuedLines;
+    });
+
+    const summary = await eventService.materialSummary(user, id);
+    return { issued: issuedSummary, summary };
   },
 
   async remove(user: Actor, id: string, context: { ipAddress?: string; userAgent?: string }) {

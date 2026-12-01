@@ -100,38 +100,65 @@ export const ledgerService = {
       prisma.inventoryTransaction.count({ where }),
     ]);
 
-    const actorIds = [...new Set(transactions.map((tx) => tx.performedBy).filter((id): id is string => Boolean(id)))];
-    const actors = actorIds.length
-      ? await prisma.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, firstName: true, lastName: true } })
-      : [];
+    const actorIds = [
+      ...new Set(
+        transactions
+          .flatMap((tx) => [tx.performedBy, tx.approvedBy])
+          .filter((id): id is string => Boolean(id)),
+      ),
+    ];
+    const eventIds = [
+      ...new Set(transactions.map((tx) => tx.eventId).filter((id): id is string => Boolean(id))),
+    ];
+    const [actors, events] = await Promise.all([
+      actorIds.length
+        ? prisma.user.findMany({ where: { id: { in: actorIds } }, select: { id: true, firstName: true, lastName: true } })
+        : [],
+      eventIds.length
+        ? prisma.event.findMany({ where: { id: { in: eventIds } }, select: { id: true, name: true, eventCode: true } })
+        : [],
+    ]);
     const actorById = new Map(actors.map((actor) => [actor.id, `${actor.firstName} ${actor.lastName}`]));
+    const eventById = new Map(events.map((ev) => [ev.id, ev]));
 
     const referenceLabels = await resolveReferenceLabels(transactions);
 
     return {
-      transactions: transactions.map((tx) => ({
-        id: tx.id,
-        createdAt: tx.createdAt.toISOString(),
-        item: tx.foodItem.name,
-        foodItemId: tx.foodItem.id,
-        unit: tx.foodItem.unit.symbol,
-        transactionType: tx.transactionType,
-        quantity: Number(tx.quantity),
-        balanceBefore: Number(tx.balanceBefore),
-        balanceAfter: Number(tx.balanceAfter),
-        unitCost: tx.unitCost === null ? null : Number(tx.unitCost),
-        totalCost: tx.totalCost === null ? null : Number(tx.totalCost),
-        stockLotId: tx.stockLotId ?? null,
-        lotNumber: tx.stockLot?.lotNumber ?? null,
-        stockType: tx.stockLot?.stockType ?? null,
-        referenceType: tx.referenceType,
-        referenceId: tx.referenceId,
-        referenceLabel: referenceLabels.get(labelKey(tx)) ?? null,
-        remarks: tx.remarks,
-        performedBy: tx.performedBy ? actorById.get(tx.performedBy) ?? 'Unknown' : 'System',
-        performedById: tx.performedBy ?? null,
-        vendor: tx.vendor ? { id: tx.vendor.id, name: tx.vendor.name } : null,
-      })),
+      transactions: transactions.map((tx) => {
+        const ev = tx.eventId ? eventById.get(tx.eventId) : undefined;
+        return {
+          id: tx.id,
+          createdAt: tx.createdAt.toISOString(),
+          item: tx.foodItem.name,
+          foodItemId: tx.foodItem.id,
+          unit: tx.foodItem.unit.symbol,
+          transactionType: tx.transactionType,
+          quantity: Number(tx.quantity),
+          balanceBefore: Number(tx.balanceBefore),
+          balanceAfter: Number(tx.balanceAfter),
+          unitCost: tx.unitCost === null ? null : Number(tx.unitCost),
+          totalCost: tx.totalCost === null ? null : Number(tx.totalCost),
+          stockLotId: tx.stockLotId ?? null,
+          lotNumber: tx.stockLot?.lotNumber ?? null,
+          sourceBatchNumber: tx.sourceBatchNumber ?? tx.stockLot?.lotNumber ?? null,
+          stockType: tx.stockLot?.stockType ?? null,
+          eventId: tx.eventId ?? null,
+          eventName: ev ? ev.name : null,
+          eventCode: ev ? ev.eventCode : null,
+          issuedQty: tx.issuedQty === null ? null : Number(tx.issuedQty),
+          returnedQty: tx.returnedQty === null ? null : Number(tx.returnedQty),
+          approvedQty: tx.approvedQty === null ? null : Number(tx.approvedQty),
+          referenceType: tx.referenceType,
+          referenceId: tx.referenceId,
+          referenceLabel: referenceLabels.get(labelKey(tx)) ?? null,
+          remarks: tx.remarks,
+          performedBy: tx.performedBy ? actorById.get(tx.performedBy) ?? 'Unknown' : 'System',
+          performedById: tx.performedBy ?? null,
+          approvedBy: tx.approvedBy ? actorById.get(tx.approvedBy) ?? 'Unknown' : null,
+          approvedById: tx.approvedBy ?? null,
+          vendor: tx.vendor ? { id: tx.vendor.id, name: tx.vendor.name } : null,
+        };
+      }),
       total,
       page: query.page,
       pageSize: query.pageSize,
@@ -148,9 +175,17 @@ export const ledgerService = {
       },
     });
     if (!tx) return null;
-    const actor = tx.performedBy
-      ? await prisma.user.findUnique({ where: { id: tx.performedBy }, select: { firstName: true, lastName: true } })
-      : null;
+    const [actor, approver, ev] = await Promise.all([
+      tx.performedBy
+        ? prisma.user.findUnique({ where: { id: tx.performedBy }, select: { firstName: true, lastName: true } })
+        : null,
+      tx.approvedBy
+        ? prisma.user.findUnique({ where: { id: tx.approvedBy }, select: { firstName: true, lastName: true } })
+        : null,
+      tx.eventId
+        ? prisma.event.findUnique({ where: { id: tx.eventId }, select: { name: true, eventCode: true } })
+        : null,
+    ]);
     const referenceLabels = await resolveReferenceLabels([tx]);
     return {
       id: tx.id,
@@ -167,13 +202,22 @@ export const ledgerService = {
       totalCost: tx.totalCost === null ? null : Number(tx.totalCost),
       stockLotId: tx.stockLotId ?? null,
       lotNumber: tx.stockLot?.lotNumber ?? null,
+      sourceBatchNumber: tx.sourceBatchNumber ?? tx.stockLot?.lotNumber ?? null,
       stockType: tx.stockLot?.stockType ?? null,
+      eventId: tx.eventId ?? null,
+      eventName: ev?.name ?? null,
+      eventCode: ev?.eventCode ?? null,
+      issuedQty: tx.issuedQty === null ? null : Number(tx.issuedQty),
+      returnedQty: tx.returnedQty === null ? null : Number(tx.returnedQty),
+      approvedQty: tx.approvedQty === null ? null : Number(tx.approvedQty),
       referenceType: tx.referenceType,
       referenceId: tx.referenceId,
       referenceLabel: referenceLabels.get(labelKey(tx)) ?? null,
       remarks: tx.remarks,
       performedBy: actor ? `${actor.firstName} ${actor.lastName}` : 'System',
       performedById: tx.performedBy ?? null,
+      approvedBy: approver ? `${approver.firstName} ${approver.lastName}` : null,
+      approvedById: tx.approvedBy ?? null,
       vendor: tx.vendor ? { id: tx.vendor.id, name: tx.vendor.name } : null,
     };
   },

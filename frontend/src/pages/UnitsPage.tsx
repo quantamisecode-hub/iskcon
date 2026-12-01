@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createUnit, fetchUnitsList, updateUnit, type UnitRow } from '../features/inventory/api/inventory.api';
+import { useAuth } from '../hooks/useAuth';
+import { hasFrontendPermission } from '../constants/permissions';
 import { Modal } from '../components/ui/Modal';
 import { Skeleton } from '../components/ui/Skeleton';
 import { FieldLabel } from '../components/ui/FieldLabel';
@@ -8,6 +10,9 @@ import { FieldLabel } from '../components/ui/FieldLabel';
 const UNIT_TYPES = ['WEIGHT', 'VOLUME', 'COUNT', 'OTHER'] as const;
 
 export function UnitsPage() {
+  const { user } = useAuth();
+  const canCreate = hasFrontendPermission(user, 'inventory:create');
+  const canUpdate = hasFrontendPermission(user, 'inventory:update');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
   const [units, setUnits] = useState<UnitRow[]>([]);
@@ -54,7 +59,9 @@ export function UnitsPage() {
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-ink">Units</h1>
           <p className="mt-1 text-sm text-secondary">Measurement units used by the food item master.</p>
         </div>
-        <button type="button" onClick={() => setShowCreate(true)} className="rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground shadow-lift transition hover:bg-primary-dark">+ New Unit</button>
+        {canCreate && (
+          <button type="button" onClick={() => setShowCreate(true)} className="rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground shadow-lift transition hover:bg-primary-dark">+ New Unit</button>
+        )}
       </div>
 
       {notice && <div role="status" className="rounded-xl border border-[#1e7a3c]/25 bg-[#e9f7ee] px-4 py-3 text-sm font-medium text-[#145c2c]">{notice}</div>}
@@ -85,10 +92,12 @@ export function UnitsPage() {
                     <td className="px-4 py-3 text-secondary">{unit.unitType}</td>
                     <td className="px-4 py-3"><span className={`inline-flex rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${unit.isActive ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-100 text-slate-600'}`}>{unit.isActive ? 'Active' : 'Inactive'}</span></td>
                     <td className="px-4 py-3 text-right">
-                      <div className="flex justify-end gap-2">
-                        <button type="button" onClick={() => setEditing(unit)} className="rounded-lg border border-border-strong/60 px-3 py-1.5 text-xs font-semibold text-ink hover:border-primary hover:text-primary">Edit</button>
-                        <button type="button" onClick={() => void toggle(unit)} className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${unit.isActive ? 'border-danger/40 text-danger hover:bg-danger-soft' : 'border-emerald-300 text-emerald-800 hover:bg-emerald-50'}`}>{unit.isActive ? 'Deactivate' : 'Activate'}</button>
-                      </div>
+                      {canUpdate && (
+                        <div className="flex justify-end gap-2">
+                          <button type="button" onClick={() => setEditing(unit)} className="rounded-lg border border-border-strong/60 px-3 py-1.5 text-xs font-semibold text-ink hover:border-primary hover:text-primary">Edit</button>
+                          <button type="button" onClick={() => void toggle(unit)} className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${unit.isActive ? 'border-danger/40 text-danger hover:bg-danger-soft' : 'border-emerald-300 text-emerald-800 hover:bg-emerald-50'}`}>{unit.isActive ? 'Deactivate' : 'Activate'}</button>
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ))}

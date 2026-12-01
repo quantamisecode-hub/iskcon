@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { assignmentController } from '../controllers/assignment.controller.js';
-import { authenticate, requireRole } from '../middleware/auth.middleware.js';
+import { authenticate } from '../middleware/auth.middleware.js';
+import { requirePermission, requireRoleOrPermission } from '../middleware/permission.middleware.js';
 import { validateBody, validateParams, validateQuery } from '../middleware/validation.middleware.js';
 import { ROLES } from '../constants/roles.js';
 import {
@@ -10,15 +11,17 @@ import { idParamsSchema } from '../validators/user.validator.js';
 import { listAssignmentsQuerySchema } from '../validators/assignment.validator.js';
 
 /**
- * ASSIGNMENT ROUTES (/api/v1/assignments). Admin-only.
+ * ASSIGNMENT ROUTES (/api/v1/assignments). Guarded by `users:read` / `users:update`.
  * DELETE ends an assignment WITHOUT destroying history.
  */
 export const assignmentRouter = Router();
 
-const adminOnly = [authenticate, requireRole(ROLES.ADMIN)];
+const canReadAssignments = [
+  authenticate,
+  requireRoleOrPermission([ROLES.ADMIN], ['users:read', 'users:update', 'users:create', 'users:delete']),
+];
+const canUpdateAssignments = [authenticate, requirePermission('users:update')];
 
-assignmentRouter.use(...adminOnly);
-
-assignmentRouter.get('/', validateQuery(listAssignmentsQuerySchema), assignmentController.list);
-assignmentRouter.post('/', validateBody(createAssignmentSchema), assignmentController.create);
-assignmentRouter.delete('/:id', validateParams(idParamsSchema), assignmentController.end);
+assignmentRouter.get('/', canReadAssignments, validateQuery(listAssignmentsQuerySchema), assignmentController.list);
+assignmentRouter.post('/', canUpdateAssignments, validateBody(createAssignmentSchema), assignmentController.create);
+assignmentRouter.delete('/:id', canUpdateAssignments, validateParams(idParamsSchema), assignmentController.end);

@@ -4,7 +4,7 @@ import { z } from 'zod';
 export const listLedgerQuerySchema = z
   .object({
     itemId: z.string().uuid().optional(),
-    type: z.enum(['STOCK_IN', 'STOCK_OUT', 'ADJUSTMENT', 'RETURN']).optional(),
+    type: z.enum(['STOCK_IN', 'STOCK_OUT', 'ADJUSTMENT', 'RETURN', 'RETURN_REQUEST', 'RETURN_REJECTED']).optional(),
     dateFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     dateTo: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     userId: z.string().uuid().optional(),

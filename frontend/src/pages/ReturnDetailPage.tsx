@@ -9,6 +9,8 @@ import {
   type MaterialReturnTimelineEntry,
 } from '../features/returns/api/returns.api';
 import { useAuth } from '../hooks/useAuth';
+import { hasFrontendPermission } from '../constants/permissions';
+import { formatINR } from '../features/inventory/api/inventory.api';
 import { onRealtime } from '../services/realtime/socketClient';
 import { Modal } from '../components/ui/Modal';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -65,7 +67,10 @@ const REASON_LABEL: Record<string, string> = {
 export function ReturnDetailPage() {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
-  const isAdmin = user?.role === 'ADMIN';
+  const hidePricing = user?.role === 'EVENT_CREATOR';
+  const canApprove = hasFrontendPermission(user, 'returns:approve');
+  const canReject = hasFrontendPermission(user, 'returns:reject');
+  const canModifyQuantity = hasFrontendPermission(user, 'returns:modify_quantity');
 
   const [materialReturn, setMaterialReturn] = useState<MaterialReturn | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -75,8 +80,10 @@ export function ReturnDetailPage() {
   const [isBusy, setIsBusy] = useState(false);
   const [showAccept, setShowAccept] = useState(false);
   const [accepted, setAccepted] = useState<Record<string, string>>({});
+  const [acceptRemarks, setAcceptRemarks] = useState('');
   const [showReject, setShowReject] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
+  const [rejectRemarks, setRejectRemarks] = useState('');
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -163,14 +170,16 @@ export function ReturnDetailPage() {
 
   if (!materialReturn) return null;
 
-  const isReviewer = isAdmin && materialReturn.adminId === user?.id;
-  // Only the in-scope admin can review, and only while it awaits review.
-  const canReview = isReviewer && materialReturn.status === 'PENDING_ADMIN_REVIEW';
+  const isPendingReview = materialReturn.status === 'PENDING_ADMIN_REVIEW';
+  const canApproveReview = canApprove && isPendingReview;
+  const canRejectReview = canReject && isPendingReview;
+  const canReview = canApproveReview || canRejectReview;
 
   const openAccept = () => {
     const defaults: Record<string, string> = {};
     for (const item of materialReturn.items) defaults[item.id] = String(item.requestedReturnQuantity);
     setAccepted(defaults);
+    setAcceptRemarks('');
     setShowAccept(true);
   };
 
@@ -179,7 +188,7 @@ export function ReturnDetailPage() {
     for (const item of materialReturn.items) {
       const raw = (accepted[item.id] ?? '').trim();
       if (raw === '') continue;
-      const quantity = Number(raw);
+      const quantity = Math.round(Number(raw) * 1000) / 1000;
       if (!Number.isFinite(quantity) || quantity < 0) {
         setError(`Enter a valid quantity for ${item.foodItemName}.`);
         return;
@@ -194,8 +203,12 @@ export function ReturnDetailPage() {
       setError('Accept at least one line. Use Reject to decline the whole return.');
       return;
     }
+    const remarksTrimmed = acceptRemarks.trim() || null;
     setShowAccept(false);
-    void run(() => acceptMaterialReturn(materialReturn.id, items), 'Return accepted — inventory restocked.');
+    void run(
+      () => acceptMaterialReturn(materialReturn.id, items, remarksTrimmed),
+      'Return accepted — approved quantities added to returned inventory with original cost preserved.',
+    );
   };
 
   const requestedTotal = materialReturn.items.reduce((sum, line) => sum + line.requestedReturnQuantity, 0);
@@ -229,10 +242,23 @@ export function ReturnDetailPage() {
             <InfoRow label="Event Date" value={new Date(materialReturn.event.eventDate).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })} />
             <InfoRow label="Event Status" value={materialReturn.event.status} />
             <InfoRow label="Raised By" value={`${materialReturn.requester.firstName} ${materialReturn.requester.lastName}`} />
-            <InfoRow label="Reviewing Admin" value={`${materialReturn.admin.firstName} ${materialReturn.admin.lastName}`} />
+            <InfoRow
+              label={materialReturn.reviewer ? 'Reviewed By' : 'Reviewing Admin'}
+              value={
+                materialReturn.reviewer
+                  ? `${materialReturn.reviewer.firstName} ${materialReturn.reviewer.lastName}`
+                  : `${materialReturn.admin.firstName} ${materialReturn.admin.lastName}`
+              }
+            />
             <InfoRow label="Requested" value={formatStamp(materialReturn.requestedAt)} />
             {materialReturn.reviewedAt && <InfoRow label="Reviewed" value={formatStamp(materialReturn.reviewedAt)} />}
             {materialReturn.completedAt && <InfoRow label="Completed" value={formatStamp(materialReturn.completedAt)} />}
+            {!hidePricing && materialReturn.totalEstimatedValue !== undefined && materialReturn.totalEstimatedValue !== null && (
+              <InfoRow label="Estimated Return Value" value={formatINR(materialReturn.totalEstimatedValue)} />
+            )}
+            {!hidePricing && materialReturn.totalApprovedValue !== undefined && materialReturn.totalApprovedValue !== null && (
+              <InfoRow label="Approved Return Value" value={formatINR(materialReturn.totalApprovedValue)} />
+            )}
           </dl>
 
           <div className="mt-4 border-t border-border pt-4">
@@ -245,8 +271,22 @@ export function ReturnDetailPage() {
 
           {materialReturn.notes && (
             <div className="mt-4 border-t border-border pt-4">
-              <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-muted">Notes</p>
+              <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-muted">Creator Notes</p>
               <p className="mt-1.5 text-sm leading-relaxed text-secondary">{materialReturn.notes}</p>
+            </div>
+          )}
+
+          {materialReturn.rejectionReason && (
+            <div className="mt-4 rounded-xl border border-danger/25 bg-danger-soft/60 px-3.5 py-3">
+              <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-danger">Rejection Reason</p>
+              <p className="mt-1 text-sm text-danger">{materialReturn.rejectionReason}</p>
+            </div>
+          )}
+
+          {materialReturn.adminRemarks && (
+            <div className="mt-4 border-t border-border pt-4">
+              <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-muted">Admin Remarks</p>
+              <p className="mt-1.5 text-sm leading-relaxed text-secondary">{materialReturn.adminRemarks}</p>
             </div>
           )}
 
@@ -270,14 +310,15 @@ export function ReturnDetailPage() {
             )}
           </div>
           <div className="mt-4 overflow-x-auto rounded-xl border border-border">
-            <table className="w-full text-sm">
+            <table className={`w-full ${hidePricing ? 'min-w-[600px]' : 'min-w-[760px]'} text-sm`}>
               <thead>
                 <tr className="border-b border-border bg-background text-left text-[10px] font-bold uppercase tracking-[0.18em] text-secondary">
                   <th className="px-4 py-3">Material</th>
-                  <th className="px-4 py-3 text-right">Issued</th>
-                  <th className="px-4 py-3 text-right">Returned Before</th>
-                  <th className="px-4 py-3 text-right">Returnable at Submit</th>
-                  <th className="px-4 py-3 text-right">Requested</th>
+                  <th className="px-4 py-3 text-right">Issued Qty</th>
+                  <th className="px-4 py-3 text-right">Consumed Qty</th>
+                  <th className="px-4 py-3 text-right">Return Qty</th>
+                  {!hidePricing && <th className="px-4 py-3 text-right">Original Unit Cost</th>}
+                  {!hidePricing && <th className="px-4 py-3 text-right">Return Value</th>}
                   <th className="px-4 py-3 text-right">Accepted</th>
                   <th className="px-4 py-3 text-right">Rejected</th>
                 </tr>
@@ -290,10 +331,28 @@ export function ReturnDetailPage() {
                       <p className="text-[11px] text-muted">{item.unitSymbol}</p>
                     </td>
                     <td className="px-4 py-3 text-right tabular-nums text-secondary">{item.issuedQuantity} {item.unitSymbol}</td>
-                    <td className="px-4 py-3 text-right tabular-nums text-secondary">{item.previouslyReturnedQuantity} {item.unitSymbol}</td>
-                    <td className="px-4 py-3 text-right tabular-nums text-secondary">{item.returnableAtSubmit} {item.unitSymbol}</td>
+                    <td className="px-4 py-3 text-right tabular-nums text-secondary">{item.consumedQuantity} {item.unitSymbol}</td>
                     <td className="px-4 py-3 text-right font-bold tabular-nums text-ink">{item.requestedReturnQuantity} {item.unitSymbol}</td>
-                    <td className="px-4 py-3 text-right font-semibold tabular-nums text-emerald-700">{item.acceptedReturnQuantity > 0 ? `${item.acceptedReturnQuantity} ${item.unitSymbol}` : '—'}</td>
+                    {!hidePricing && (
+                      <td className="px-4 py-3 text-right tabular-nums text-secondary">
+                        {item.originalUnitCost !== null ? formatINR(item.originalUnitCost) : '—'}
+                      </td>
+                    )}
+                    {!hidePricing && (
+                      <td className="px-4 py-3 text-right font-semibold tabular-nums text-ink">
+                        {item.estimatedReturnValue !== null ? formatINR(item.estimatedReturnValue) : '—'}
+                      </td>
+                    )}
+                    <td className="px-4 py-3 text-right font-semibold tabular-nums text-emerald-700">
+                      {item.acceptedReturnQuantity > 0 ? (
+                        <>
+                          <span>{item.acceptedReturnQuantity} {item.unitSymbol}</span>
+                          {!hidePricing && item.approvedReturnValue !== null && (
+                            <span className="block text-[10px] text-muted">{formatINR(item.approvedReturnValue)}</span>
+                          )}
+                        </>
+                      ) : '—'}
+                    </td>
                     <td className="px-4 py-3 text-right tabular-nums text-secondary">{item.rejectedReturnQuantity > 0 ? `${item.rejectedReturnQuantity} ${item.unitSymbol}` : '—'}</td>
                   </tr>
                 ))}
@@ -301,16 +360,26 @@ export function ReturnDetailPage() {
             </table>
           </div>
           <p className="mt-3 text-[11px] leading-relaxed text-muted">
-            Only material that was actually issued can be returned. <strong className="text-ink">Inventory increases only when you accept</strong> — and never beyond what is still returnable.
+            {hidePricing
+              ? 'Approved returns restore stock once reviewed and accepted by an Admin.'
+              : 'Approved returns restore stock as separate priority layers preserving their exact original issue cost for LIFO consumption.'}
           </p>
 
           {canReview && (
             <div className="mt-6 flex flex-wrap items-center gap-2 border-t border-border pt-5">
-              <button type="button" disabled={isBusy} onClick={() => setShowReject(true)} className="rounded-xl border border-danger/40 px-5 py-2.5 text-sm font-semibold text-danger transition hover:bg-danger-soft disabled:opacity-60">Reject</button>
-              <button type="button" disabled={isBusy} onClick={openAccept} className="rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground transition hover:bg-primary-dark disabled:opacity-60">
-                Accept Return
-              </button>
-              <span className="text-[11px] text-muted">Full accept by default — edit quantities for a partial accept (0 rejects that line).</span>
+              {canRejectReview && (
+                <button type="button" disabled={isBusy} onClick={() => { setRejectReason(''); setRejectRemarks(''); setShowReject(true); }} className="rounded-xl border border-danger/40 px-5 py-2.5 text-sm font-semibold text-danger transition hover:bg-danger-soft disabled:opacity-60">Reject Return</button>
+              )}
+              {canApproveReview && (
+                <button type="button" disabled={isBusy} onClick={openAccept} className="rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground transition hover:bg-primary-dark disabled:opacity-60">
+                  Accept Return
+                </button>
+              )}
+              <span className="text-[11px] text-muted">
+                {canModifyQuantity
+                  ? 'Full accept by default — adjust quantities to partially accept (0 rejects that line).'
+                  : 'Full requested quantities will be approved and restored at original cost.'}
+              </span>
             </div>
           )}
         </section>
@@ -326,6 +395,9 @@ export function ReturnDetailPage() {
         <AcceptModal
           items={materialReturn.items}
           accepted={accepted}
+          canModifyQuantity={canModifyQuantity}
+          adminRemarks={acceptRemarks}
+          onRemarksChange={setAcceptRemarks}
           onChange={(itemId, value) => setAccepted((prev) => ({ ...prev, [itemId]: value }))}
           isBusy={isBusy}
           onCancel={() => setShowAccept(false)}
@@ -336,12 +408,18 @@ export function ReturnDetailPage() {
       {showReject && (
         <Modal title="Reject Return" onClose={() => setShowReject(false)} maxWidthClass="max-w-md">
           <div className="space-y-3">
-            <FieldLabel htmlFor="reject-reason" className="block text-xs font-semibold text-ink">Reason *</FieldLabel>
-            <textarea id="reject-reason" rows={4} value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} placeholder="e.g. Material was already consumed at the event" className="w-full rounded-xl border border-border-strong/70 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-primary" />
-            {rejectReason.trim() === '' && <p className="text-[11px] text-muted">A reason is required so the requester knows what happened. No stock moves on rejection.</p>}
+            <div>
+              <FieldLabel htmlFor="reject-reason" className="mb-1.5 block text-xs font-semibold text-ink">Rejection Reason *</FieldLabel>
+              <textarea id="reject-reason" rows={3} value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} placeholder="e.g. Material was already consumed at the event" className="w-full rounded-xl border border-border-strong/70 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-primary" />
+              {rejectReason.trim() === '' && <p className="mt-1 text-[11px] text-muted">A reason is required so the Event Creator knows why it was rejected. No stock moves.</p>}
+            </div>
+            <div>
+              <FieldLabel htmlFor="reject-remarks" className="mb-1.5 block text-xs font-semibold text-ink">Admin Remarks (optional)</FieldLabel>
+              <textarea id="reject-remarks" rows={2} value={rejectRemarks} onChange={(e) => setRejectRemarks(e.target.value)} placeholder="Optional follow-up note for audit trail" className="w-full rounded-xl border border-border-strong/70 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-primary" />
+            </div>
             <div className="flex items-center justify-end gap-3 pt-1">
               <button type="button" onClick={() => setShowReject(false)} className="rounded-xl border border-border-strong/60 px-4 py-2.5 text-sm font-semibold text-ink hover:bg-background">Cancel</button>
-              <button type="button" disabled={isBusy || rejectReason.trim() === ''} onClick={() => { const r = rejectReason.trim(); setShowReject(false); setRejectReason(''); void run(() => rejectMaterialReturn(materialReturn.id, r), 'Return rejected. No stock was moved.'); }} className="rounded-xl bg-danger px-5 py-2.5 text-sm font-semibold text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-50">Reject Return</button>
+              <button type="button" disabled={isBusy || rejectReason.trim() === ''} onClick={() => { const r = rejectReason.trim(); const rem = rejectRemarks.trim() || null; setShowReject(false); setRejectReason(''); setRejectRemarks(''); void run(() => rejectMaterialReturn(materialReturn.id, r, rem), 'Return rejected. No stock was moved.'); }} className="rounded-xl bg-danger px-5 py-2.5 text-sm font-semibold text-white hover:bg-red-800 disabled:cursor-not-allowed disabled:opacity-50">Reject Return</button>
             </div>
           </div>
         </Modal>
@@ -366,6 +444,9 @@ function InfoRow({ label, value }: { label: string; value: string }) {
 function AcceptModal({
   items,
   accepted,
+  canModifyQuantity,
+  adminRemarks,
+  onRemarksChange,
   onChange,
   isBusy,
   onCancel,
@@ -373,6 +454,9 @@ function AcceptModal({
 }: {
   items: MaterialReturn['items'];
   accepted: Record<string, string>;
+  canModifyQuantity: boolean;
+  adminRemarks: string;
+  onRemarksChange: (value: string) => void;
   onChange: (itemId: string, value: string) => void;
   isBusy: boolean;
   onCancel: () => void;
@@ -380,19 +464,21 @@ function AcceptModal({
 }) {
   const lines = items.map((item) => {
     const raw = (accepted[item.id] ?? '').trim();
-    const quantity = raw === '' ? 0 : Number(raw);
+    const quantity = raw === '' ? 0 : Math.round(Number(raw) * 1000) / 1000;
     const valid = Number.isFinite(quantity) && quantity >= 0 && quantity <= item.requestedReturnQuantity;
-    return { item, quantity: valid ? quantity : 0, valid };
+    const estValue = item.originalUnitCost !== null && valid ? Math.round(quantity * item.originalUnitCost * 100) / 100 : null;
+    return { item, quantity: valid ? quantity : 0, valid, estValue };
   });
   const anyPositive = lines.some((line) => line.valid && line.quantity > 0);
   const allValid = lines.every((line) => line.valid) && anyPositive;
+  const totalEstValue = lines.reduce((sum, l) => sum + (l.estValue ?? 0), 0);
 
   return (
-    <Modal title="Accept Return" onClose={onCancel} maxWidthClass="max-w-2xl">
+    <Modal title="Accept Return" onClose={onCancel} maxWidthClass="max-w-3xl">
       <div className="space-y-4">
         <p className="text-sm leading-relaxed text-secondary">
-          This action <strong className="text-ink">restocks the accepted quantities into inventory</strong> and records a RETURN transaction.
-          Lines set to <strong className="text-ink">0 are rejected</strong>; leave every line untouched to accept in full.
+          This action <strong className="text-ink">restocks accepted quantities as priority return batches preserving original issue cost</strong>.
+          Lines set to <strong className="text-ink">0 are rejected</strong>.
         </p>
         <div className="overflow-x-auto rounded-xl border border-border">
           <table className="w-full text-sm">
@@ -400,39 +486,60 @@ function AcceptModal({
               <tr className="border-b border-border bg-background text-left text-[10px] font-bold uppercase tracking-[0.18em] text-secondary">
                 <th className="px-3 py-2.5">Material</th>
                 <th className="px-3 py-2.5 text-right">Requested</th>
-                <th className="px-3 py-2.5 text-right">Returnable</th>
-                <th className="px-3 py-2.5 text-right">Accept Now</th>
+                <th className="px-3 py-2.5 text-right">Unit Cost</th>
+                <th className="px-3 py-2.5 text-right">Accept Qty</th>
+                <th className="px-3 py-2.5 text-right">Accept Value</th>
               </tr>
             </thead>
             <tbody>
-              {lines.map(({ item }) => (
+              {lines.map(({ item, estValue }) => (
                 <tr key={item.id} className="border-b border-border/60 last:border-0">
                   <td className="px-3 py-2.5">
                     <p className="font-semibold text-ink">{item.foodItemName}</p>
                     <p className="text-[11px] text-muted">{item.unitSymbol}</p>
                   </td>
-                  <td className="px-3 py-2.5 text-right tabular-nums text-secondary">{item.requestedReturnQuantity}</td>
-                  <td className="px-3 py-2.5 text-right tabular-nums text-secondary">{item.returnableAtSubmit}</td>
+                  <td className="px-3 py-2.5 text-right tabular-nums text-secondary">{item.requestedReturnQuantity} {item.unitSymbol}</td>
+                  <td className="px-3 py-2.5 text-right tabular-nums text-secondary">
+                    {item.originalUnitCost !== null ? formatINR(item.originalUnitCost) : '—'}
+                  </td>
                   <td className="px-3 py-2.5 text-right">
                     <input
                       type="number"
                       min={0}
                       max={item.requestedReturnQuantity}
-                      step={1}
+                      step="any"
+                      disabled={!canModifyQuantity}
                       value={accepted[item.id] ?? ''}
                       onChange={(e) => onChange(item.id, e.target.value)}
                       aria-label={`Accepted quantity for ${item.foodItemName}`}
-                      className="w-24 rounded-lg border border-border-strong/70 bg-white px-2 py-1.5 text-right text-sm tabular-nums outline-none focus:border-primary"
+                      className="w-24 rounded-lg border border-border-strong/70 bg-white px-2 py-1.5 text-right text-sm tabular-nums outline-none focus:border-primary disabled:bg-background disabled:text-muted"
                     />
+                  </td>
+                  <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-ink">
+                    {estValue !== null ? formatINR(estValue) : '—'}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        <p className="rounded-xl border border-border bg-background px-4 py-3 text-[11px] leading-relaxed text-secondary">
-          The server recomputes the live returnable under locks and refuses any over-return, so you can never accept more than what is still eligible.
-        </p>
+        {lines.some((l) => l.estValue !== null) && (
+          <div className="flex items-center justify-between rounded-xl border border-border bg-background px-4 py-2.5 text-sm">
+            <span className="font-semibold text-secondary">Estimated Approved Return Value</span>
+            <span className="font-bold tabular-nums text-ink">{formatINR(totalEstValue)}</span>
+          </div>
+        )}
+        <div>
+          <FieldLabel htmlFor="accept-admin-remarks" className="mb-1.5 block text-xs font-semibold text-ink">Admin Remarks (optional)</FieldLabel>
+          <textarea
+            id="accept-admin-remarks"
+            rows={2}
+            value={adminRemarks}
+            onChange={(e) => onRemarksChange(e.target.value)}
+            placeholder="Notes saved in return record, notification & ledger"
+            className="w-full rounded-xl border border-border-strong/70 bg-white px-3.5 py-2 text-sm outline-none focus:border-primary"
+          />
+        </div>
         <div className="flex items-center justify-end gap-3">
           <button type="button" onClick={onCancel} className="rounded-xl border border-border-strong/60 px-4 py-2.5 text-sm font-semibold text-ink hover:bg-background">Cancel</button>
           <button type="button" disabled={isBusy || !allValid} onClick={onConfirm} className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-60">

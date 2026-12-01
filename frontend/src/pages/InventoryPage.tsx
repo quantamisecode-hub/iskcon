@@ -12,6 +12,7 @@ import {
 import { Skeleton } from '../components/ui/Skeleton';
 import { ArrowRightIcon, TruckIcon } from '../components/ui/icons';
 import { useAuth } from '../hooks/useAuth';
+import { hasFrontendPermission } from '../constants/permissions';
 import { useStockModals } from '../features/inventory/context/StockModalContext';
 
 const PAGE_SIZE = 20;
@@ -28,7 +29,9 @@ function statusOf(item: { inventory?: { currentQuantity: number } | null; minimu
 
 export function InventoryPage() {
   const { user } = useAuth();
-  const isAdmin = user?.role === 'ADMIN';
+  const canViewValuation = user?.role !== 'EVENT_CREATOR' && hasFrontendPermission(user, 'inventory:read');
+  const canStockIn = hasFrontendPermission(user, 'inventory:create');
+  const canStockOut = hasFrontendPermission(user, 'inventory:delete');
   const { openStockIn, openStockOut } = useStockModals();
 
   const [search, setSearch] = useState('');
@@ -61,7 +64,7 @@ export function InventoryPage() {
         setSummaryError('Could not load stock summary — KPI cards show unavailable totals.');
       });
 
-    if (isAdmin) {
+    if (canViewValuation) {
       Promise.all([
         fetchInventoryValuation(),
         fetchStockLots({ status: 'AVAILABLE', pageSize: 1 }),
@@ -112,7 +115,7 @@ export function InventoryPage() {
   }, []);
 
   useEffect(() => {
-    if (!isAdmin) return;
+    if (!canViewValuation) return;
     let cancelled = false;
     Promise.all([
       fetchInventoryValuation(),
@@ -133,14 +136,14 @@ export function InventoryPage() {
     return () => {
       cancelled = true;
     };
-  }, [isAdmin]);
+  }, [canViewValuation]);
 
   useEffect(() => {
     const onRefresh = () => { reload(); };
     window.addEventListener('inventory-refresh', onRefresh);
     return () => window.removeEventListener('inventory-refresh', onRefresh);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters, isAdmin]);
+  }, [filters, canViewValuation]);
 
   const totals = useMemo(() => {
     return {
@@ -186,7 +189,7 @@ export function InventoryPage() {
         <SummaryTile label="Healthy" value={totals.healthy} tone="text-emerald-700" />
       </div>
 
-      {isAdmin && (
+      {canViewValuation && (
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-primary/20 bg-primary/5 px-5 py-3.5">
           <div>
             <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-secondary">Total Stock Value</p>
@@ -252,8 +255,10 @@ export function InventoryPage() {
                       <td className="px-4 py-3 text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           <Link to={`/inventory/food-items/${item.id}`} className="rounded-lg border border-border-strong/60 px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-primary hover:text-primary">View</Link>
-                          <button type="button" onClick={() => openStockIn(item, reload)} className="rounded-lg border border-border-strong/60 px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-primary hover:text-primary">+ Stock In</button>
-                          {qty > 0 && (
+                          {canStockIn && (
+                            <button type="button" onClick={() => openStockIn(item, reload)} className="rounded-lg border border-border-strong/60 px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-primary hover:text-primary">+ Stock In</button>
+                          )}
+                          {canStockOut && qty > 0 && (
                             <button type="button" onClick={() => openStockOut(item, reload)} className="rounded-lg border border-danger/40 px-3 py-1.5 text-xs font-semibold text-danger transition hover:bg-danger-soft">− Out</button>
                           )}
                         </div>
